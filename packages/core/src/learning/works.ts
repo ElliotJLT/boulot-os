@@ -33,6 +33,7 @@ export interface AppLike {
   substage: string | null;
   outcome: string | null;
   bucket: "active" | "archive";
+  interviewDate?: string | null;
 }
 
 /**
@@ -40,9 +41,17 @@ export interface AppLike {
  *
  * This predicate existed inline in the /master endpoint; a second copy here
  * would drift, and this file exists because two sources of truth drift.
+ *
+ * Broader than `interviewHappened` in funnel.ts on purpose: this one answers
+ * "did this CV get a response", so a screen counts. Keep them apart.
  */
-export function reachedInterview(a: Pick<AppLike, "stage" | "substage">): boolean {
+export function reachedInterview(
+  a: Pick<AppLike, "stage" | "substage"> & { interviewDate?: string | null },
+): boolean {
   return (
+    // A booked date outlives the rejection that followed it; without this a CV
+    // that earned an interview stops counting as proven the moment it lost.
+    Boolean(a.interviewDate) ||
     ["screening", "interviewing", "offer", "closed-won"].includes(a.stage ?? "") ||
     /interview|screen|final|task day/i.test(a.substage ?? "")
   );

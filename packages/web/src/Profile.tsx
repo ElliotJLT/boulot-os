@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { Career } from "./Career.js";
 import { Archive } from "./Archive.js";
+import { Insights } from "./Insights.js";
+import { Positioning } from "./Positioning.js";
 
 /**
  * You, and what your search has done.
@@ -16,17 +18,25 @@ import { Archive } from "./Archive.js";
  */
 
 /*
- * Two sections, not three.
+ * Four sections, and the first is the only one most visits need.
  *
- * Insights was a page of its own holding a funnel nobody clicked through to
- * see. It is the denominator for everything on the profile — a headline that
- * reached one interview means something different at a 3% reply rate than at
- * 30% — so it sits at the top of that page instead, and the door to it is gone.
+ * This was two: one long page holding the funnel, the rejection themes, the
+ * sources, the headlines and every bullet of the record, and the archive. The
+ * long page was right about what belonged together and wrong about what a
+ * person opens it for. Its own author said he never went there to see what had
+ * worked, and it was the only place that said.
+ *
+ * So the conclusion comes first, on one screen, and the evidence is behind it:
+ * the numbers it was drawn from, then the record the numbers are about. Nothing
+ * was removed. It was put in the order someone reads rather than the order it
+ * was computed.
  */
-type Section = "profile" | "archive";
+type Section = "position" | "numbers" | "record" | "archive";
 
 const SECTIONS: Array<{ key: Section; label: string; hint: string }> = [
-  { key: "profile", label: "Profile", hint: "What you have done, and what it earned" },
+  { key: "position", label: "Positioning", hint: "How to pitch the next one" },
+  { key: "numbers", label: "The numbers", hint: "Funnel, sources, why they said no" },
+  { key: "record", label: "Your record", hint: "Everything you have done, line by line" },
   { key: "archive", label: "Archive", hint: "Applications that ended" },
 ];
 
@@ -41,7 +51,7 @@ export function Profile({
   onClose: () => void;
   onChanged: () => void;
 }) {
-  const [section, setSection] = useState<Section>("profile");
+  const [section, setSection] = useState<Section>("position");
 
   return (
     <div className="settings">
@@ -63,7 +73,9 @@ export function Profile({
         </nav>
 
         <section className="settings-pane">
-          {section === "profile" && <Career who={who} embedded />}
+          {section === "position" && <Positioning who={who} />}
+          {section === "numbers" && <Insights who={who} embedded />}
+          {section === "record" && <Career who={who} embedded bare />}
           {section === "archive" && <Archive who={who} embedded onChanged={onChanged} />}
         </section>
       </div>

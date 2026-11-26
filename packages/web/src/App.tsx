@@ -5,6 +5,8 @@ import { ago, daysUntil, whenIn } from "./dates.js";
 import { Settings } from "./Settings.js";
 import { Profile } from "./Profile.js";
 import { Setup } from "./Setup.js";
+import { Suggested } from "./Suggested.js";
+import { Says } from "./Says.js";
 
 type Flag = { kind: string; label: string; priority: number; days?: number };
 type App = {
@@ -122,6 +124,25 @@ function band(days: number): "fresh" | "aging" | "cold" {
 const IN_PROCESS = new Set(["screening", "interviewing", "offer"]);
 
 /**
+ * The substage, cut to something a card can carry.
+ *
+ * The field is free text and it fills up: "Passed stage 2 (case study). Next:
+ * live whiteboard Fri 13 Nov 10:30 with Beth (Notes adoption funnel). Prep in…"
+ * is a good note and a terrible label. Shown whole, it turned the status mark
+ * into a paragraph in a bubble and a column of them into a wall.
+ *
+ * So the card gets the first clause, capped, and the whole note is one click
+ * away where there is room to read it. Nothing is edited: this is only what the
+ * board prints.
+ */
+function brief(substage: string): string {
+  const first = (substage.split(/\. |; | \(|: | - /)[0] ?? substage).replace(/\.$/, "").trim();
+  if (first.length <= 34) return first;
+  const cut = first.slice(0, 34);
+  return `${cut.slice(0, Math.max(cut.lastIndexOf(" "), 20)).replace(/[,\s]+$/, "")}…`;
+}
+
+/**
  * What the card should say, which depends on where it is.
  *
  * A date in the future beats any elapsed count: "Interview Thursday" tells you
@@ -140,7 +161,7 @@ function cardTiming(app: App): { label: string; band: string } | null {
        * further out sits with everything else.
        */
       return {
-        label: `${app.substage ?? "Interview"} ${whenIn(days, app.interviewDate)}`,
+        label: `${app.substage ? brief(app.substage) : "Interview"} ${whenIn(days, app.interviewDate)}`,
         band: days === 0 ? "today" : days <= 2 ? "due" : "fresh",
       };
     }
@@ -157,7 +178,7 @@ function cardTiming(app: App): { label: string; band: string } | null {
   if (IN_PROCESS.has(app.stage)) {
     const from = app.stageChanged ?? app.appliedDate;
     const since = from ? ago(from) : null;
-    const what = app.substage ?? "Interviewing";
+    const what = app.substage ? brief(app.substage) : "Interviewing";
     if (!since) return { label: what, band: "fresh" };
     return {
       label: `${what} since ${since.label.replace(/ ago$/, "")}`,
@@ -214,6 +235,8 @@ function Card({ app, working, onOpen }: { app: App; working?: boolean; onOpen: (
 
 export function App() {
   const [people, setPeople] = useState<string[]>([]);
+  /** Folder names are keys ("ELLIOT"); these are the names to show. */
+  const [names, setNames] = useState<Record<string, string>>({});
   const [who, setWho] = useState<string | null>(null);
   const [board, setBoard] = useState<Board | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -225,7 +248,7 @@ export function App() {
   const [dragOver, setDragOver] = useState<string | null>(null);
   /** Applications an agent is working on right now, from the server. */
   const [busy, setBusy] = useState<
-    Array<{ id: string; slug: string | null; company: string | null; role: string | null; label: string }>
+    Array<{ id: string; person?: string; kind?: string | null; slug: string | null; company: string | null; role: string | null; label: string }>
   >([]);
   /** A running job being watched from the board, before it has a folder. */
   const [watching, setWatching] = useState<string | null>(null);
@@ -236,13 +259,6 @@ export function App() {
     runs: number;
     plan?: { fiveHour: number; week: number; at: number } | null;
   } | null>(null);
-  /*
-   * The strip starts open and remembers being closed.
-   *
-   * It is a glance, not a dashboard, so the cost of it being there is that it
-   * is always there. Anyone who does not want it should have to say so once.
-   */
-  const [strip, setStrip] = useState(() => localStorage.getItem("boulot.strip") !== "closed");
   const [authMode, setAuthMode] = useState<string | null>(null);
   const [health, setHealth] = useState<{ vault: string; needsSetup: string | null; firstPerson: string | null } | null>(null);
 
@@ -251,9 +267,11 @@ export function App() {
       .then((r) => r.json())
       .then((h) => {
         setPeople(h.people);
+        setNames(h.names ?? {});
         setAuthMode(h.authMode);
         setHealth(h);
-        setWho((w) => w ?? h.people[0] ?? null);
+        // Whoever was open last, not whoever sorts first.
+        setWho((w) => w ?? h.firstPerson ?? h.people[0] ?? null);
       })
       .catch(() => setError("Server not reachable"));
   }, []);
@@ -273,7 +291,7 @@ export function App() {
         .then((d: {
           max?: number;
           jobs: Array<{
-            id: string; slug: string | null; company: string | null; role: string | null;
+            id: string; person?: string; kind?: string | null; slug: string | null; company: string | null; role: string | null;
             label: string; running: boolean;
           }>;
         }) => {
@@ -331,6 +349,42 @@ export function App() {
       .then(setBoard)
       .catch(() => setError("Could not load board"));
   }, [who, reload]);
+
+  /*
+   * Switch to the other person in the vault.
+   *
+   * Everything open is closed first and the board is emptied before the new one
+   * loads. A detail pane left open across the switch would be one person's
+   * application under the other person's name, with a Save button on it, and a
+   * board that still showed the old cards for a moment would invite a click on
+   * one. An empty beat is the honest thing to show in between.
+   */
+  const switchTo = (p: string) => {
+    if (p === who) return;
+    setOpen(null);
+    setAdding(false);
+    setWatching(null);
+    setSettings(false);
+    setProfile(false);
+    setFiling(false);
+    setBoard(null);
+    setWho(p);
+    void fetch("/api/person", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ person: p }),
+    }).catch(() => {});
+  };
+
+  /** Runs are counted for the machine and shown for the person. */
+  const mine = busy.filter((b) => !b.person || b.person === who);
+  /** A search has no application, so it shows in the tray and never as a card. */
+  const searching = mine.some((b) => b.kind === "scout");
+
+  // The tab says whose board it is, for the day both are open side by side.
+  useEffect(() => {
+    document.title = who && people.length > 1 ? `Boulot · ${names[who] ?? who}` : "Boulot";
+  }, [who, people.length, names]);
 
   /*
    * Onboarding comes before everything, including the error state.
@@ -465,8 +519,30 @@ export function App() {
     <main>
       <header className="top">
         <div className="brand">
-          <img className="logo" src="/logo.png" alt="" width={26} height={26} />
+          <img className="logo" src="/logo.png" alt="" width={36} height={36} />
           <h1>Boulot</h1>
+          {/*
+            Whose board this is, and the way to the other one.
+
+            Only when the vault holds more than one person: for everyone else
+            it would be a control with one option. It sits beside the name
+            rather than among the actions because it is not something you do,
+            it is where you are, and every button to its right acts on it.
+          */}
+          {people.length > 1 && (
+            <div className="who" role="group" aria-label="Whose board">
+              {people.map((p) => (
+                <button
+                  key={p}
+                  className={p === who ? "on" : ""}
+                  aria-pressed={p === who}
+                  onClick={() => switchTo(p)}
+                >
+                  {names[p] ?? p}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
         <nav className="people">
           {/*
@@ -486,6 +562,19 @@ export function App() {
             They are the thing the app exists to improve, so they get their own
             door.
           */}
+          {busy.length > 0 && (
+            <span className="limits limits-busy" title="Runs going right now, across everyone using this copy">
+              <i /> {busy.length} of {maxAgents} working
+            </span>
+          )}
+          {costToday?.plan && (
+            <span
+              className="limits"
+              title={`Your Claude plan, shared by everyone on this account. Measured ${new Date(costToday.plan.at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}.`}
+            >
+              <b>{costToday.plan.fiveHour}%</b> of 5h · <b>{costToday.plan.week}%</b> weekly
+            </span>
+          )}
           <button onClick={() => setSettings(true)}>Settings</button>
           <button onClick={() => setProfile(true)}>Profile</button>
           <button className="primary" onClick={() => setAdding(true)}>
@@ -495,115 +584,17 @@ export function App() {
       </header>
 
       {/*
-        The state of the room, under the header rather than in it.
-        
-        These started as two chips beside the nav buttons and were already
-        crowding them, and the interesting numbers were on a page two clicks
-        away. A strip is the honest shape: wide, quiet, glanceable, and closed
-        for good by anyone who finds it noise.
-        
-        Deliberately four numbers. Agents and spend because they are happening
-        right now and nothing else says so; sent today and the interview rate
-        because they are the two that answer "is this working" without an
-        opinion in them.
+        The Progress strip that sat here is gone.
+
+        It held four chips. The pound figure was a nominal estimate on a
+        subscription and read as a charge that was not one. Applications sent
+        today and this week measured a volume search nobody was running. The
+        interview rate moved to the Positioning tab, where it has its context.
+        That left the plan limits, which matter more than before now that two
+        people share them and a search runs every morning, so they went up
+        into the header as one quiet line and the board got its row back.
       */}
-      {board && (
-        <div className={strip ? "control" : "control control-shut"}>
-          {/*
-            A word and a chevron, not a bare ×.
-            
-            The × was doing two jobs badly: it did not say what it would close,
-            and it read as "dismiss this permanently" rather than "fold this
-            away". A labelled header says what the strip is even while it is
-            shut, which is the only state in which anybody needs telling.
-          */}
-          <button
-            className="control-head"
-            onClick={() => {
-              const next = !strip;
-              setStrip(next);
-              localStorage.setItem("boulot.strip", next ? "open" : "closed");
-            }}
-            aria-expanded={strip}
-          >
-            <span className={strip ? "control-chev open" : "control-chev"} aria-hidden>
-              <svg viewBox="0 0 16 16" width="11" height="11">
-                <path
-                  d="M5 3l5 5-5 5"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.6"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              </svg>
-            </span>
-            Progress
-          </button>
-          {strip && (
-            /*
-              Four chips, grouped by what each one measures.
-              
-              It was six, and the split between them was arbitrary: agents and
-              spend are both "what Boulot is doing and what it cost", and today
-              and this week are the same count over two windows. Merging those
-              pairs leaves one chip per category — Boulot working, the
-              subscription, what you sent, what it earned — so the row can be
-              read as four things rather than scanned as six.
-              
-              What is deliberately not merged: the spend chip and the plan
-              chip. They look like the same kind of number and are two
-              different pools, and one pill implies one budget.
-            */
-            <div className="control-row">
-              <span className={busy.length ? "agents on" : "agents"} title="Applications being worked on right now, and what today's runs have cost">
-                <span className="agent-dot" />
-                {busy.length}/{maxAgents} agents
-                {costToday && costToday.runs > 0 && (
-                  <>
-                    <span className="control-sep" />
-                    <b>£{costToday.gbp.toFixed(2)}</b>
-                  </>
-                )}
-              </span>
-
-              {costToday?.plan && (
-                <span
-                  className="control-stat"
-                  title={`Claude subscription, a separate pool from Boulot's API spend. Measured ${new Date(costToday.plan.at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}.`}
-                >
-                  <b>{costToday.plan.fiveHour}%</b> of 5h
-                  <span className="control-sep" />
-                  <b>{costToday.plan.week}%</b> weekly
-                </span>
-              )}
-
-              {board.activity && (
-                <span className="control-stat" title="Applications sent">
-                  <b>{board.activity.momentum.today}</b> today
-                  <span className="control-sep" />
-                  <b>{board.activity.momentum.week}</b> this week
-                </span>
-              )}
-
-              {board.funnel.applied > 0 && (
-                <span className="control-stat" title={`${board.funnel.stages.find((x) => x.label === "Interview")?.count ?? 0} of ${board.funnel.applied} reached an interview`}>
-                  <b>
-                    {Math.round(
-                      ((board.funnel.stages.find((x) => x.label === "Interview")?.count ?? 0) /
-                        board.funnel.applied) *
-                        100,
-                    )}
-                    %
-                  </b>{" "}
-                  reach interview
-                </span>
-              )}
-            </div>
-          )}
-        </div>
-      )}
-
+      <Says />
       {/*
         A board with nothing on it.
         
@@ -633,6 +624,7 @@ export function App() {
         you find out an application ended.
       */}
       <div className="board">
+          {who && <Suggested who={who} searching={searching} reload={reload} onChanged={() => setReload((r) => r + 1)} />}
           {COLUMNS.map((col) => {
             const items = board.applications
               // The archive is a separate page. An application that ended in
@@ -703,7 +695,7 @@ export function App() {
                   <Card
                     key={a.slug + a.stage}
                     app={a}
-                    working={busy.some((b) => b.slug === a.slug)}
+                    working={mine.some((b) => b.slug === a.slug)}
                     onOpen={() => setOpen({ slug: a.slug, company: a.company })}
                   />
                 ))}
@@ -713,8 +705,8 @@ export function App() {
                   walking away does not look like nothing happened.
                 */}
                 {col.key === "drafting" &&
-                  busy
-                    .filter((b) => !b.slug)
+                  mine
+                    .filter((b) => !b.slug && b.kind !== "scout")
                     .map((b) => (
                       <article
                         className="card card-working"

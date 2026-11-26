@@ -55,3 +55,6 @@ packages/web/dist/
 packages/desktop/src-tauri/target/
 packages/desktop/src-tauri/binaries/
 packages/desktop/server-bundle/
+
+# The marmot photo and the icons made from it: a stock-style image, kept local.
+packages/web/assets-src/marmot-cutout.png

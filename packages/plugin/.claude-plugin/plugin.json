@@ -1,6 +1,8 @@
 {
   "name": "boulot",
-  "version": "0.1.0",
-  "description": "Career operations: tailor CVs, track applications, prep interviews.",
-  "author": { "name": "Elliot Little" }
+  "version": "0.2.0",
+  "description": "Career operations: start an application, tailor the CV, answer the questions, prep the interview, archive and learn. One pack, used by the Boulot app and by Claude Code.",
+  "author": {
+    "name": "Elliot Little"
+  }
 }

@@ -60,16 +60,29 @@ main { max-inline-size: 1600px; margin: 0 auto; padding: 24px 28px 56px; }
 }
 .brand { display: flex; align-items: center; gap: 10px; }
 .brand h1 { font-size: 19px; letter-spacing: -0.01em; }
+/* Whose board. A two-way switch drawn as one object, so it reads as a place
+   you are in rather than two more buttons in a row of buttons. */
+.who {
+  display: flex; gap: 2px; margin-inline-start: 8px; padding: 2px;
+  border: 1px solid var(--line); border-radius: 999px; background: var(--muted-bg);
+}
+.who button {
+  font: inherit; font-size: 13px; padding: 4px 13px; border-radius: 999px;
+  border: 0; background: none; color: var(--ink-3); cursor: pointer;
+}
+.who button:hover { color: var(--ink); }
+.who button.on { background: var(--panel); color: var(--ink); box-shadow: var(--shadow); }
+.who button:focus-visible { outline: 2px solid var(--ink-3); outline-offset: 1px; }
 /* A boule. The word is the joke and the loaf is the mark, which beats a green
    rounded square standing in for nothing. Cropped to a circle because the
    drawing is already round and the paper behind it is the same colour as the
    page, so a square would only show the seam. */
 .logo {
-  inline-size: 26px; block-size: 26px; border-radius: 50%;
-  object-fit: cover; flex: none;
+  inline-size: 36px; block-size: 36px; border-radius: 0;
+  object-fit: contain; flex: none;
   /* The artwork's own off-white is a hair cooler than the app's paper, so the
      ring hides the edge rather than drawing attention to it. */
-  box-shadow: 0 0 0 1px rgb(51 47 40 / 8%);
+  box-shadow: none;
 }
 .people { display: flex; gap: 4px; }
 .people button {
@@ -1128,6 +1141,116 @@ button.linkish:hover, button.link:hover, .tidy .link:hover { color: var(--accent
 .activity-panel { display: grid; gap: 14px; }
 .activity-head { display: flex; align-items: baseline; gap: 18px; }
 .activity-head h3 { margin: 0; }
+
+/*
+ * Why they said no.
+ *
+ * Collapsed by default. The list is the part that gets read in one pass and
+ * the paragraphs are the part that gets read when there is stomach for it,
+ * which is not usually the same sitting.
+ */
+.why-headline {
+  margin: 10px 0 2px; font-family: var(--serif); font-size: 19px; line-height: 1.35;
+  color: var(--ink);
+}
+.why-headline::first-letter { text-transform: uppercase; }
+
+/* Themes, and the sentence that says what the ranking means. */
+.why-top {
+  display: grid; grid-template-columns: minmax(260px, 6fr) minmax(240px, 5fr);
+  gap: 32px; margin-block-start: 18px; align-items: start;
+}
+@media (max-width: 900px) { .why-top { grid-template-columns: 1fr; } }
+
+.why-read p {
+  margin: 26px 0 0; font-size: 13px; line-height: 1.65; color: var(--ink-2);
+}
+.why-read strong { color: var(--ink); font-weight: 600; }
+
+.why-themes-head {
+  display: flex; align-items: baseline; gap: 12px; margin-block-end: 8px;
+}
+.why-themes-head h4 {
+  margin: 0; font-size: 12px; font-weight: 600; letter-spacing: 0.04em;
+  text-transform: uppercase; color: var(--ink-3);
+}
+.why-rank {
+  margin-inline-start: auto; border: 0; background: none; padding: 0;
+  font: inherit; font-size: 12px; color: var(--ink-2); cursor: pointer;
+  text-decoration: underline; text-underline-offset: 3px;
+  text-decoration-color: var(--line-2);
+}
+.why-rank:hover { color: var(--ink); }
+
+.why-tally { list-style: none; margin: 0; padding: 0; display: grid; gap: 3px; }
+.why-tally li {
+  position: relative; display: flex; align-items: center; gap: 9px;
+  padding: 7px 10px; font-size: 13px; isolation: isolate; border-radius: 5px;
+  transition: opacity 120ms ease;
+}
+/*
+ * Opaque enough to tell the reasons apart.
+ *
+ * At 0.15 every bar rendered as the same beige, which made a colour-coded list
+ * that carried no colour: the ranking was legible only from the numbers on the
+ * right, so the bars were decoration.
+ */
+.why-bar {
+  position: absolute; inset-block: 0; inset-inline-start: 0; z-index: -1;
+  border-radius: 5px; opacity: 0.28;
+}
+.why-dot { inline-size: 7px; block-size: 7px; border-radius: 50%; flex: none; }
+.why-tally-label { flex: 1; min-inline-size: 0; }
+.why-tally-count { font-variant-numeric: tabular-nums; font-weight: 600; }
+
+/* The ten quotes, folded away: evidence for the finding, not the finding. */
+.why-all { margin-block-start: 22px; border-block-start: 1px solid var(--line); }
+.why-all > summary {
+  padding: 12px 0 2px; cursor: pointer; font-size: 12.5px; color: var(--ink-2);
+}
+.why-all > summary:hover { color: var(--ink); }
+.why-ran {
+  font-size: 11px; color: var(--ink-3); font-variant-numeric: tabular-nums;
+}
+
+/* Timing, now a footnote to the funnel rather than a panel beside it. */
+.funnel-timing {
+  display: flex; gap: 32px; margin: 16px 0 0;
+  padding-block-start: 14px; border-block-start: 1px solid var(--line);
+}
+
+.why-group { margin-block-start: 18px; }
+.why-row { border-block-start: 1px solid var(--line); }
+.why-row summary { cursor: pointer; padding: 10px 0; font-size: 13.5px; }
+.why-row summary::marker { color: var(--ink-3); }
+.why-line { display: inline-grid; gap: 3px; inline-size: calc(100% - 24px); vertical-align: top; }
+.why-who { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.why-role { color: var(--ink-2); }
+.why-met {
+  font-size: 11px; padding: 1px 7px; border-radius: 999px;
+  background: var(--accent-soft); color: var(--accent-deep);
+}
+.why-date {
+  margin-inline-start: auto; color: var(--ink-3);
+  font-size: 12px; font-variant-numeric: tabular-nums;
+}
+/* The row's actual content. Everything above it is a label for this. */
+.why-quote { color: var(--ink); line-height: 1.5; }
+.why-silent { color: var(--ink-3); }
+.why-tags { display: flex; gap: 6px; flex-wrap: wrap; margin-block-start: 2px; }
+.why-tag {
+  font-size: 11px; padding: 1px 8px; border-radius: 999px;
+  background: var(--muted-bg); color: var(--muted-fg);
+}
+.why-tag.t-technical-depth, .why-tag.t-skills-mismatch {
+  background: var(--warn-bg); color: var(--warn);
+}
+.why-note {
+  margin: 2px 0 14px; padding-inline-start: 14px;
+  border-inline-start: 2px solid var(--line-2);
+  font-size: 13px; line-height: 1.6; color: var(--ink-2);
+  white-space: pre-wrap;
+}
 .activity-body {
   display: flex; align-items: flex-start; gap: 32px; flex-wrap: wrap;
 }
@@ -1865,3 +1988,169 @@ button.linkish:hover, button.link:hover, .tidy .link:hover { color: var(--accent
   background: var(--panel); color: var(--ink);
 }
 .tab-new:focus { outline: none; }
+
+.fam-table td em.pct { font-style: normal; color: var(--ink-3); font-size: 12px; }
+
+/* ── Suggested roles ─────────────────────────────── */
+/* A column like the others in size, unlike them in kind: dashed cards, no
+   shadow, nothing draggable. A suggestion is a question, and it should not
+   look like something already in the pipeline. */
+.column-suggested .sugg {
+  border-style: dashed; box-shadow: none; padding: 0; cursor: default;
+  background: color-mix(in srgb, var(--panel) 60%, transparent);
+}
+.column-suggested .sugg-open { background: var(--panel); border-style: solid; box-shadow: var(--shadow); }
+.sugg-head {
+  display: block; inline-size: 100%; text-align: start; background: none; border: 0; border-radius: var(--radius);
+  padding: 11px 13px; font: inherit; color: inherit; cursor: pointer;
+}
+.sugg-head:hover { background: var(--muted-bg); transform: none; filter: none; }
+.sugg-open .sugg-head:hover { background: none; }
+.sugg-head h3 { font-size: 14px; line-height: 1.3; margin: 0; }
+.sugg-head .role { margin: 3px 0 0; font-size: 12.5px; color: var(--ink-2); }
+.sugg-body { padding: 0 13px 13px; display: grid; gap: 8px; }
+.sugg-body p { margin: 0; font-size: 12.5px; line-height: 1.5; color: var(--ink); }
+.sugg-body p b {
+  display: block; font-size: 10.5px; font-weight: 500; text-transform: uppercase; letter-spacing: 0.07em;
+  color: var(--ink-3); margin-block-end: 1px;
+}
+.sugg-body .stretch { color: var(--ink-2); }
+.sugg-body .facts { font-size: 12px; color: var(--ink-3); }
+.sugg-body .posting { font-size: 12.5px; color: var(--accent-deep); }
+.sugg-body .answers, .column-suggested .taste .answers { display: flex; gap: 6px; margin-block-start: 2px; }
+.sugg-body .answers button, .column-suggested .taste .answers button { flex: 1; font-size: 12.5px; padding: 6px 8px; }
+.sugg-body .reasons span { display: block; font-size: 12px; color: var(--ink-2); margin-block-end: 6px; }
+.sugg-body .reasons div { display: flex; flex-wrap: wrap; gap: 5px; }
+.sugg-body .chip {
+  font-size: 11.5px; padding: 4px 9px; border-radius: 999px; border: 1px solid var(--line);
+  background: var(--muted-bg); color: var(--ink-2);
+}
+.sugg-body .chip:hover { background: var(--accent-soft); color: var(--accent-deep); border-color: transparent; transform: none; }
+.sugg-more, .sugg-note, .sugg-foot { margin: 8px 4px 0; font-size: 12px; color: var(--ink-3); line-height: 1.5; }
+.sugg-note { color: var(--ink-2); }
+.sugg-foot .looking { color: var(--accent-deep); display: inline-flex; align-items: center; gap: 6px; }
+.sugg-foot .looking i { inline-size: 6px; block-size: 6px; border-radius: 50%; background: var(--accent); animation: breathe 1.5s ease-in-out infinite; }
+.column-suggested .taste { margin: 10px 4px 0; font-size: 12px; color: var(--ink-3); line-height: 1.5; display: grid; gap: 6px; }
+.column-suggested .taste textarea {
+  font: inherit; font-size: 12.5px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px;
+  background: var(--panel); color: var(--ink); inline-size: 100%; box-sizing: border-box;
+}
+
+/* ── Positioning: the conclusion, before the evidence ─────────── */
+/* Panels across the whole pane. Each is one statement; the headline gets the
+   full width, the two numbers share a row, the rules tile. */
+.positioning { display: grid; gap: 16px; max-inline-size: 1180px; }
+.positioning .lede { margin: 0 0 2px; font-size: 13.5px; color: var(--ink-2); line-height: 1.6; max-inline-size: 78ch; }
+.pos-panel {
+  background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius);
+  box-shadow: var(--shadow); padding: 20px 24px 22px; min-inline-size: 0;
+}
+.pos-panel h3 {
+  font-family: Inter, sans-serif; font-size: 11px; font-weight: 500; text-transform: uppercase; letter-spacing: 0.08em;
+  color: var(--accent-deep); margin: 0 0 12px;
+}
+.pos-panel p { margin: 0; font-size: 14px; line-height: 1.6; color: var(--ink-2); }
+.pos-panel p.quiet { font-size: 12.5px; color: var(--ink-3); margin-block-start: 10px; }
+.pos-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; }
+
+.pos-lead { background: var(--accent-soft); border-color: transparent; box-shadow: none; padding-block: 24px 26px; }
+.pos-lead blockquote {
+  margin: 0 0 14px; padding: 0; font-family: var(--serif); font-size: clamp(20px, 2.1vw, 28px); line-height: 1.3;
+  letter-spacing: -0.01em; color: var(--ink); text-wrap: balance;
+}
+.pos-foot { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.pos-stat {
+  flex: none; font-size: 13px; color: var(--ink-2); background: var(--panel); border: 1px solid var(--line);
+  border-radius: 999px; padding: 2px 11px; font-variant-numeric: tabular-nums;
+}
+.pos-stat b { font-size: 15px; font-weight: 600; color: var(--ink); }
+.pos-big { font-family: var(--serif); font-size: 21px !important; line-height: 1.3 !important; color: var(--ink) !important; margin-block-end: 12px !important; }
+
+.pos-bars { list-style: none; margin: 0; padding: 0; display: grid; gap: 11px; }
+.pos-bars li { display: grid; grid-template-columns: minmax(120px, 0.9fr) minmax(60px, 1.2fr) auto; align-items: center; gap: 12px; font-size: 13.5px; color: var(--ink-2); }
+.pos-bars .bar { block-size: 8px; border-radius: 999px; background: var(--muted-bg); overflow: hidden; }
+.pos-bars .bar i { display: block; block-size: 100%; border-radius: 999px; background: var(--line-2); }
+.pos-bars .num { font-variant-numeric: tabular-nums; color: var(--ink-3); white-space: nowrap; }
+.pos-bars .num b { font-weight: 600; color: var(--ink-2); }
+.pos-bars li.best { color: var(--ink); }
+.pos-bars li.best .name { font-weight: 600; }
+.pos-bars li.best .bar i { background: var(--accent); }
+.pos-bars li.best .num b { color: var(--ink); }
+
+.pos-rules { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; }
+.pos-rules li {
+  display: grid; grid-template-columns: auto 1fr; gap: 12px; align-items: start;
+  background: var(--bg, #fcf8f0); border: 1px solid var(--line); border-radius: 10px; padding: 13px 15px;
+  font-size: 14px; line-height: 1.55; color: var(--ink);
+}
+.pos-rules li span {
+  inline-size: 22px; block-size: 22px; border-radius: 50%; background: var(--accent-soft); color: var(--accent-deep);
+  font-size: 12px; font-weight: 600; display: grid; place-items: center; margin-block-start: 1px;
+}
+
+/* Four columns instead of three. Let each be a little narrower before one drops
+   to a second row, which on a laptop-width window it otherwise does. */
+.board:has(.column-suggested) { grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); }
+
+/* Plan limits, in the header. One quiet line: it is context, not a control. */
+.limits { align-self: center; font-size: 12px; color: var(--ink-3); margin-inline-end: 6px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.limits b { font-weight: 500; color: var(--ink-2); }
+.limits-busy { color: var(--accent-deep); display: inline-flex; align-items: center; gap: 6px; }
+.limits-busy i { inline-size: 6px; block-size: 6px; border-radius: 50%; background: var(--accent); animation: breathe 1.5s ease-in-out infinite; }
+
+/* Boulot says: one line of tone under the header. A button only so that a
+   click gives you another; it should not look like one. */
+.says {
+  display: block; inline-size: 100%; text-align: start; background: none; border: 0; padding: 0 4px;
+  margin: -6px 0 18px; font-family: var(--serif); font-size: 15px; line-height: 1.5; color: var(--ink-2); cursor: pointer;
+}
+.says:hover { color: var(--ink); transform: none; filter: none; background: none; }
+.says span {
+  font-family: Inter, sans-serif; font-size: 10.5px; font-weight: 500; text-transform: uppercase; letter-spacing: 0.08em;
+  color: var(--accent-deep); background: var(--accent-soft); border-radius: 999px; padding: 3px 9px; margin-inline-end: 10px;
+  vertical-align: 2px;
+}
+
+/* The suggestion overview: one panel in front of the board. */
+.column-suggested .sugg-open { border-style: solid; background: var(--panel); }
+.sugg-scrim { position: fixed; inset: 0; background: rgb(51 47 40 / 22%); z-index: 40; }
+.sugg-panel {
+  position: fixed; z-index: 41; inset-block-start: 12vh; inset-inline-start: 50%; transform: translateX(-50%);
+  inline-size: min(560px, calc(100vw - 32px)); max-block-size: 76vh; overflow: auto;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 16px;
+  box-shadow: 0 24px 60px rgb(51 47 40 / 22%), 0 4px 12px rgb(51 47 40 / 10%);
+  padding: 26px 28px 24px;
+}
+.sugg-close {
+  position: absolute; inset-block-start: 14px; inset-inline-end: 14px; inline-size: 30px; block-size: 30px;
+  border-radius: 50%; border: 0; background: none; font-size: 20px; line-height: 1; color: var(--ink-3); padding: 0;
+}
+.sugg-close:hover { background: var(--muted-bg); color: var(--ink); transform: none; filter: none; }
+.sugg-kicker { margin: 0 0 6px; font-size: 11px; font-weight: 500; text-transform: uppercase; letter-spacing: 0.08em; color: var(--accent-deep); }
+.sugg-panel h3 { margin: 0; font-family: var(--serif); font-size: 26px; line-height: 1.2; letter-spacing: -0.01em; }
+.sugg-role { margin: 4px 0 18px; font-size: 15px; color: var(--ink-2); }
+.sugg-two { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; margin-block-end: 14px; }
+.sugg-two > div { background: var(--bg, #fcf8f0); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
+.sugg-two > div:first-child { background: var(--accent-soft); border-color: transparent; }
+.sugg-two b, .sugg-no > b {
+  display: block; font-size: 10.5px; font-weight: 500; text-transform: uppercase; letter-spacing: 0.08em;
+  color: var(--ink-3); margin-block-end: 4px;
+}
+.sugg-two p { margin: 0; font-size: 14px; line-height: 1.5; color: var(--ink); }
+.sugg-facts { margin: 0 0 18px; font-size: 12.5px; color: var(--ink-3); }
+.sugg-facts a { color: var(--accent-deep); }
+.sugg-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.sugg-actions button { font-size: 13.5px; padding: 8px 16px; }
+.sugg-no { display: grid; gap: 10px; border-block-start: 1px solid var(--line); padding-block-start: 16px; }
+.no-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.no-chips .chip {
+  font-size: 12.5px; padding: 5px 12px; border-radius: 999px; border: 1px solid var(--line);
+  background: var(--muted-bg); color: var(--ink-2);
+}
+.no-chips .chip:hover { transform: none; filter: none; border-color: var(--line-2); }
+.no-chips .chip.on { background: var(--accent-soft); color: var(--accent-deep); border-color: var(--accent); }
+.sugg-no textarea {
+  font: inherit; font-size: 14px; line-height: 1.5; padding: 10px 12px; border: 1px solid var(--line);
+  border-radius: 8px; background: var(--bg, #fcf8f0); color: var(--ink); resize: vertical; inline-size: 100%; box-sizing: border-box;
+}
+.sugg-no textarea:focus { outline: none; border-color: var(--accent); background: var(--panel); }

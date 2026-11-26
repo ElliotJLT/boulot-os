@@ -34,6 +34,10 @@ export const Outcome = z.enum([
   "withdrawn",
   "offer_declined",
   "offer_accepted",
+  // Accepted, then withdrawn by the employer before the start date. An offer
+  // happened and so did the acceptance, but no job did, so it must count as an
+  // offer and must not count as accepted.
+  "offer_rescinded",
   "never_applied",
 ]);
 export type Outcome = z.infer<typeof Outcome>;
@@ -72,6 +76,8 @@ const STAGE_ALIASES: Record<string, { stage: Stage; outcome?: Outcome; flag?: ke
   "final_round": { stage: "interviewing" },
   offer: { stage: "offer" },
   accepted: { stage: "closed-won", outcome: "offer_accepted" },
+  rescinded: { stage: "closed-lost", outcome: "offer_rescinded" },
+  "offer_rescinded": { stage: "closed-lost", outcome: "offer_rescinded" },
   rejected: { stage: "closed-lost", outcome: "rejected" },
   withdrawn: { stage: "closed-lost", outcome: "withdrawn" },
   expired: { stage: "closed-lost", outcome: "ghosted" },

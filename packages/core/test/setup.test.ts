@@ -2,7 +2,7 @@ import { describe, expect, it, beforeEach, afterEach } from "vitest";
 import { mkdtempSync, rmSync, writeFileSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { createVault, peopleIn, personSlug, vaultIsPopulated } from "../src/vault/setup.js";
+import { createVault, peopleIn, personOwning, personSlug, vaultIsPopulated } from "../src/vault/setup.js";
 
 let root = "";
 beforeEach(() => { root = mkdtempSync(join(tmpdir(), "boulot-setup-")); });
@@ -79,5 +79,28 @@ describe("peopleIn", () => {
 
   it("returns nothing for a vault root that does not exist", () => {
     expect(peopleIn(join(root, "nope"))).toEqual([]);
+  });
+});
+
+describe("personOwning", () => {
+  it("says whose folder a path is in, so one person's run can be kept out of the other's", () => {
+    const a = createVault(root, "Ada").personDir;
+    const g = createVault(root, "Grace").personDir;
+    expect(personOwning(root, join(a, "cv-master.md"))).toBe("ADA");
+    expect(personOwning(root, join(g, "active", "acme", "cv.md"))).toBe("GRACE");
+    // The route a model actually takes: up and across from its own folder.
+    expect(personOwning(root, join(a, "..", "GRACE", "profile.md"))).toBe("GRACE");
+  });
+
+  it("ignores case, because the disk does", () => {
+    createVault(root, "Ada");
+    expect(personOwning(root, join(root, "ada", "cv-master.md"))).toBe("ADA");
+  });
+
+  it("returns null for shared folders, the vault itself and anything outside it", () => {
+    createVault(root, "Ada");
+    expect(personOwning(root, join(root, "shared", "templates", "x.md"))).toBeNull();
+    expect(personOwning(root, root)).toBeNull();
+    expect(personOwning(root, join(root, "..", "elsewhere.md"))).toBeNull();
   });
 });

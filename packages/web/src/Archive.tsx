@@ -26,6 +26,7 @@ type App = {
 const LABEL: Record<string, string> = {
   offer_accepted: "Accepted",
   offer_declined: "Declined",
+  offer_rescinded: "Offer rescinded",
   withdrawn: "Withdrew",
   ghosted: "No reply",
   rejected: "Rejected",

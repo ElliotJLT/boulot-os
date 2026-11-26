@@ -39,6 +39,18 @@ export interface Funnel {
 const REACHED_INTERVIEW = new Set(["interviewing", "offer", "closed-won"]);
 const REACHED_SCREEN = new Set(["screening", ...REACHED_INTERVIEW]);
 const TERMINAL = new Set(["closed-won", "closed-lost"]);
+/** Outcomes that can only follow an offer, whatever stage the file ended on. */
+const OFFER_OUTCOMES = new Set(["offer_accepted", "offer_declined", "offer_rescinded"]);
+
+/**
+ * An offer was made.
+ *
+ * A declined or rescinded offer ends at closed-lost, so the stage alone drops
+ * it from the funnel the same way a rejection used to erase the interview.
+ */
+export function offerMade(a: Application): boolean {
+  return a.stage === "offer" || a.stage === "closed-won" || OFFER_OUTCOMES.has(a.outcome ?? "");
+}
 
 /** True once an application has actually been sent. */
 function wasApplied(a: Application): boolean {
@@ -52,16 +64,24 @@ function wasApplied(a: Application): boolean {
  * terminal stage alone under-counts every funnel step. `substage` and
  * `outcome` carry the detail that makes this recoverable.
  */
-function reachedInterview(a: Application): boolean {
+export function interviewHappened(a: Application): boolean {
   if (REACHED_INTERVIEW.has(a.stage)) return true;
+  if (OFFER_OUTCOMES.has(a.outcome ?? "")) return true;
+  // A date in the diary is the least deniable evidence there is: the interview
+  // happened. Without this the rejection that followed erases it, because the
+  // stage moves to closed-lost and the substage says something like "Product".
+  // Two of three interviews in one real vault were being scored as never having
+  // got past "applied", which is both wrong and the most discouraging possible
+  // way to be wrong.
+  if (a.interviewDate) return true;
   // A closed application that mentions an interview stage in its substage got
   // further than "applied", even though it ended at closed-lost.
   return /interview|onsite|final|task day|whiteboard/i.test(a.substage ?? "");
 }
 
-function reachedScreen(a: Application): boolean {
+export function reachedScreen(a: Application): boolean {
   if (REACHED_SCREEN.has(a.stage)) return true;
-  return reachedInterview(a) || /screen|call|phone/i.test(a.substage ?? "");
+  return interviewHappened(a) || /screen|call|phone/i.test(a.substage ?? "");
 }
 
 /** Known application channels, matched anywhere in the raw value. */
@@ -137,8 +157,8 @@ export function buildFunnel(apps: Application[], today: Date = new Date()): Funn
   const n = applied.length || 1;
 
   const screened = applied.filter(reachedScreen);
-  const interviewed = applied.filter(reachedInterview);
-  const offered = applied.filter((a) => a.stage === "offer" || a.stage === "closed-won");
+  const interviewed = applied.filter(interviewHappened);
+  const offered = applied.filter(offerMade);
   const accepted = applied.filter((a) => a.outcome === "offer_accepted");
 
   const durations: number[] = [];
@@ -166,7 +186,7 @@ export function buildFunnel(apps: Application[], today: Date = new Date()): Funn
     const key = normaliseSource(a.source);
     const row = sources.get(key) ?? { applied: 0, interviewed: 0 };
     row.applied += 1;
-    if (reachedInterview(a)) row.interviewed += 1;
+    if (interviewHappened(a)) row.interviewed += 1;
     sources.set(key, row);
   }
 

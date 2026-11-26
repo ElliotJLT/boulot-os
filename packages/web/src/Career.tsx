@@ -103,7 +103,7 @@ function summarise(markdown: string): string {
 }
 
 export function Career(
-  { who, onClose, embedded }: { who: string; onClose?: () => void; /** Rendered inside Settings, which supplies its own header. */ embedded?: boolean },
+  { who, onClose, embedded, bare }: { who: string; onClose?: () => void; /** Leave the funnel out: the Profile page gives it a tab of its own. */ bare?: boolean; /** Rendered inside Settings, which supplies its own header. */ embedded?: boolean },
 ) {
   const [m, setM] = useState<Master | null>(null);
   const [filter, setFilter] = useState<Filter>("all");
@@ -188,7 +188,7 @@ export function Career(
         Same page, in that order, because the funnel is the denominator for
         everything below it.
       */}
-      <Insights who={who} embedded />
+      {!bare && <Insights who={who} embedded />}
 
       {/*
         The three bars that used to sit here are gone.

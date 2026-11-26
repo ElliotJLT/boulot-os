@@ -8,6 +8,8 @@ import {
   buildFunnel,
   flagsFor,
   nextActions,
+  renderDashboard,
+  DASHBOARD_MARK,
   readMaster,
   readApplication,
   archiveCandidates,
@@ -26,11 +28,22 @@ import {
   today as todayStr,
   whatWorked,
   reachedInterview,
+  interviewHappened,
+  reachedScreen,
+  byFamily,
+  advice,
+  energyByFamily,
+  energyHeadline,
+  readRules,
+  classify,
+  tally,
+  headline,
   findTells,
   activityGrid,
   momentum,
 } from "@boulot/core";
-import { run } from "./agent.js";
+import { run, reviewerNames } from "./agent.js";
+import { sweep, saveVerdicts, decide, readSuggestions, readFilter, readTaste, writeTaste, scoutState, markRun } from "./scout.js";
 import { costToday } from "./usage.js";
 import { planUsage } from "./plan.js";
 
@@ -90,15 +103,35 @@ const app = Fastify({ logger: false });
 /**
  * Whose vault this is.
  *
- * BOULOT_PERSON pins it to one folder. The vault format supports several
- * people, but the app is for one: a switcher between two careers is a feature
- * nobody asked for and a way to write into the wrong person's files.
+ * Two things that used to be one. BOULOT_PERSON in the environment is a lock:
+ * the app is for that person and offers nobody else. The person saved in the
+ * config is only who was open last.
+ *
+ * This once said a switcher between two careers was a feature nobody asked for
+ * and a way to write into the wrong person's files. Then somebody asked: a
+ * household with one vault and two careers in it. The second half was still
+ * right, so the switch is built around it. Every route names its person in the
+ * URL, a run carries its person with it, and an agent working for one person is
+ * refused the other's folder (agent.ts). A vault with one person in it never
+ * shows a switcher at all.
  */
+const LOCKED = Boolean(process.env.BOULOT_PERSON);
 let PERSON = resolvePerson();
 
 function people(vault: string): string[] {
-  if (PERSON) return existsSync(join(vault, PERSON)) ? [PERSON] : [];
+  if (LOCKED && PERSON) return existsSync(join(vault, PERSON)) ? [PERSON] : [];
   return peopleIn(vault);
+}
+
+/**
+ * Who to open on: whoever was open last, if their folder is still there.
+ *
+ * Not the first folder. Folders list alphabetically, and that is how the app
+ * once opened on the wrong person's board.
+ */
+function currentPerson(vault: string): string | null {
+  const who = people(vault);
+  return PERSON && who.includes(PERSON) ? PERSON : (who[0] ?? null);
 }
 
 /** Everyone in the vault, ignoring the pin. Used by setup to offer a choice. */
@@ -148,8 +181,10 @@ app.get("/api/health", async () => {
     vault: VAULT,
     vaultExists: existsSync(VAULT),
     people: who,
+    /** Folder names are keys; these are the same people as a person would write them. */
+    names: Object.fromEntries(who.map((p) => [p, displayPerson(p)])),
     needsSetup: who.length === 0 ? "vault" : populated.length === 0 ? "import" : null,
-    firstPerson: who[0] ?? null,
+    firstPerson: currentPerson(VAULT),
     authMode: AUTH_MODE,
     rendererFound: existsSync(RENDERER),
   };
@@ -197,6 +232,23 @@ app.post<{ Body: { name?: string; path?: string; person?: string } }>(
     return { ...r, person: who };
   },
 );
+
+/**
+ * Switch to the other person.
+ *
+ * Saved, so the app reopens on whoever used it last rather than on whoever
+ * sorts first. Nothing else changes on the server: no route reads PERSON to
+ * decide whose files to touch, they all take it from the URL, so a switch
+ * cannot redirect a request that is already in flight.
+ */
+app.post<{ Body: { person?: string } }>("/api/person", async (req, reply) => {
+  const person = req.body?.person;
+  if (LOCKED) return reply.code(409).send({ error: "This copy is set up for one person." });
+  if (!person || !people(VAULT).includes(person)) return reply.code(404).send({ error: "no such person" });
+  PERSON = person;
+  writeConfig({ person });
+  return { person, name: displayPerson(person) };
+});
 
 /** The master CV, read as a record: entries, tags, and what actually gets used. */
 app.get<{ Params: { who: string } }>("/api/:who/master", async (req, reply) => {
@@ -251,6 +303,20 @@ app.put<{ Params: { who: string }; Body: Record<string, string> }>(
   },
 );
 
+/**
+ * The rules this person decides by, and whether the pipeline agrees with them.
+ *
+ * Separate from deal-breakers, which are constraints. These are the positive
+ * half: what a good next step looks like when nothing is wrong with either
+ * option. Kept in the vault as `profile/rules.md` so they stay editable in a
+ * text editor and readable without this app.
+ */
+app.get<{ Params: { who: string } }>("/api/:who/rules", async (req, reply) => {
+  const dir = join(VAULT, req.params.who);
+  if (!existsSync(dir)) return reply.code(404).send({ error: "no such person" });
+  return readRules(dir) ?? { rules: [], markdown: "", updated: null };
+});
+
 /** The consolidated memory, as the agent sees it. */
 app.get<{ Params: { who: string } }>("/api/:who/profile", async (req, reply) => {
   const dir = join(VAULT, req.params.who);
@@ -300,6 +366,29 @@ app.get<{ Params: { who: string } }>("/api/:who/board", async (req, reply) => {
     })),
     funnel: buildFunnel(applications, today),
     /*
+     * Which kind of role converts, and the one line that follows from it.
+     *
+     * The rest of this page is diagnosis. This is the only part a person can
+     * act on the same evening, so it is computed rather than left as something
+     * to notice.
+     */
+    families: (() => {
+      const stats = byFamily(applications, interviewHappened);
+      return { stats, advice: advice(stats) };
+    })(),
+    /*
+     * What was started and never sent.
+     *
+     * Every other figure here is computed from applications that went out, and
+     * sending is a decision made with a deadline in the room. Walking away from
+     * a draft is private, so it is the less contaminated signal about what this
+     * person actually wants.
+     */
+    energy: (() => {
+      const rows = energyByFamily(applications, today);
+      return { rows, headline: energyHeadline(rows) };
+    })(),
+    /*
      * What you did, by day, and the few counts worth seeing without asking.
      *
      * Reads the whole vault including the archive, the same as the funnel and
@@ -316,6 +405,113 @@ app.get<{ Params: { who: string } }>("/api/:who/board", async (req, reply) => {
     archivable: archiveCandidates(applications, today),
     archived: applications.filter((a) => a.bucket === "archive").length,
     skipped,
+  };
+});
+
+/** Whole days between two ISO dates, or null if either is missing or unparseable. */
+function daysBetween2(from: string | null, to: string | null): number | null {
+  if (!from || !to) return null;
+  const a = new Date(from).getTime();
+  const b = new Date(to).getTime();
+  if (Number.isNaN(a) || Number.isNaN(b) || b < a) return null;
+  return Math.round((b - a) / 86_400_000);
+}
+
+/**
+ * Why they said no, in their words.
+ *
+ * The app already asks for this on archiving and writes it to two files, and
+ * until now read neither of them back. A funnel bar saying "3 rejected" is a
+ * tally; the sentence a hiring manager actually wrote is the only part with
+ * anything to learn from, and it was sitting on disk unread.
+ *
+ * Split by whether an interview happened, because the two are not the same
+ * evidence. A no before anyone met you is mostly a filter and says more about
+ * the spec than about you. A no after an interview is a judgement, and when
+ * several of those agree they are worth more than the rest of the vault put
+ * together.
+ */
+app.get<{ Params: { who: string } }>("/api/:who/outcomes", async (req, reply) => {
+  const dir = join(VAULT, req.params.who);
+  if (!existsSync(dir)) return reply.code(404).send({ error: "no such person" });
+  const { applications } = readVault(dir);
+
+  const rows = applications
+    // Silence is not a reason. `ghosted` and a missing outcome mean nobody ever
+    // said anything, and a page about why they said no should not imply they
+    // did. `withdrawn` stays: the reason given on the way out is often the most
+    // direct feedback in the whole vault.
+    .filter((a) => a.outcome === "rejected" || a.outcome === "withdrawn")
+    .map((a) => {
+      // The record beside the application, not the appended log: this one is
+      // per-company and cannot be confused with somebody else's paragraph.
+      const file = join(dir, a.bucket, a.slug, "outcome.md");
+      if (!existsSync(file)) return null;
+      let body = "";
+      try {
+        const text = readFileSync(file, "utf8");
+        // Drop frontmatter, then the "# Company — what happened" heading. Trim
+        // between the two: the blank line after `---` is what stops `^#` from
+        // matching if the heading is stripped in the same pass.
+        body = text
+          .replace(/^---\n[\s\S]*?\n---\n/, "")
+          .trim()
+          .replace(/^#[^\n]*\n?/, "")
+          .trim();
+      } catch {
+        return null;
+      }
+      if (!body) return null;
+      return {
+        slug: a.slug,
+        company: a.company,
+        role: a.role,
+        outcome: a.outcome,
+        interviewed: interviewHappened(a),
+        /*
+         * When it ended, not when the stage last moved.
+         *
+         * `stage_changed` is often the day the substage was set weeks before
+         * the answer came, which sorted the newest rejection into the middle of
+         * the list. The last touch is the closest thing on file to the date it
+         * actually closed.
+         */
+        date: a.lastUpdated ?? a.stageChanged ?? a.appliedDate,
+        appliedDate: a.appliedDate,
+        /*
+         * What it cost, in the only unit a job search actually spends.
+         *
+         * Applied to closed. Nothing clever: the process that ran five weeks
+         * took five weeks whether or not the calendar shows what happened in
+         * them, and a count that cannot tell that from a same-day form letter
+         * is ranking the wrong thing.
+         */
+        days: daysBetween2(a.appliedDate, a.lastUpdated ?? a.stageChanged),
+        // Three positions, because that is as fine as the evidence goes.
+        stage: interviewHappened(a) ? "interview" : reachedScreen(a) ? "screen" : "applied",
+        reasons: classify(body),
+        note: body,
+      };
+    })
+    .filter((r): r is NonNullable<typeof r> => r !== null)
+    .sort((x, y) => (y.date ?? "").localeCompare(x.date ?? ""));
+
+  return {
+    // Counted here so the page cannot disagree with the list it is showing.
+    interviewed: rows.filter((r) => r.interviewed).length,
+    beforeInterview: rows.filter((r) => !r.interviewed).length,
+    /*
+     * The answer, not the evidence for it.
+     *
+     * Ten paragraphs of other people's prose is a reading task, and the reading
+     * task is the thing that never gets done, because it means sitting down and
+     * going through ten rejections in a row on purpose.
+     */
+    headline: headline(rows),
+    reasons: tally(rows),
+    /** Longest process on record, so the plot can scale to it rather than guess. */
+    maxDays: rows.reduce((m, r) => Math.max(m, r.days ?? 0), 0),
+    rows,
   };
 });
 
@@ -1025,6 +1221,8 @@ app.get("/api/jobs", async () => ({
   max: MAX_CONCURRENT,
   jobs: [...jobs.values()].map((j) => ({
     id: j.id,
+    person: j.person,
+    kind: j.kind ?? null,
     slug: j.slug,
     company: j.company,
     role: j.role,
@@ -1035,6 +1233,173 @@ app.get("/api/jobs", async () => ({
   })),
 }));
 
+
+/**
+ * Suggested roles: what the scout found, waiting for a yes or a no.
+ *
+ * Only the judged ones. A posting the sweep matched on its title has not been
+ * read by anything yet, and a tray of unread title matches is a job board,
+ * which is the thing this exists to replace.
+ */
+app.get<{ Params: { who: string } }>("/api/:who/suggestions", async (req, reply) => {
+  const { who } = req.params;
+  if (!existsSync(join(VAULT, who))) return reply.code(404).send({ error: "no such person" });
+  const all = readSuggestions(VAULT, who);
+  const state = scoutState(VAULT, who);
+  return {
+    on: Boolean(readFilter(VAULT, who)),
+    suggestions: all.filter((s) => s.status === "new").sort((a, b) => b.published.localeCompare(a.published)),
+    unjudged: all.filter((s) => s.status === "found").length,
+    answered: all.filter((s) => s.status === "yes" || s.status === "no").length,
+    taste: readTaste(VAULT, who),
+    lastSweep: state.lastSweep ?? null,
+  };
+});
+
+/** Yes or no. A yes sets the application up, exactly as pasting the link would. */
+app.post<{ Params: { who: string; id: string }; Body: { status?: string; reason?: string; note?: string } }>(
+  "/api/:who/suggestions/:id",
+  async (req, reply) => {
+    const { who, id } = req.params;
+    const status = req.body?.status;
+    if (status !== "yes" && status !== "no") return reply.code(400).send({ error: "yes or no" });
+    if (!existsSync(join(VAULT, who))) return reply.code(404).send({ error: "no such person" });
+    const s = decide(VAULT, who, id, status, req.body?.reason, req.body?.note);
+    if (!s) return reply.code(404).send({ error: "no such suggestion" });
+    let refused: string | null = null;
+    if (status === "yes") {
+      refused = startRun({
+        prompt:
+          `Use the boulot:new-job skill to start a new application from this link: ${s.url}\n\n` +
+          `If you cannot read the page, say so plainly and ask me to paste the description. Do not guess at its contents.`,
+        person: who,
+        company: s.company,
+        label: "Reading the job",
+        note: `Said yes to a suggested role: ${s.company}, ${s.role}`,
+      });
+    }
+    return { suggestion: s, refused };
+  },
+);
+
+const SCOUT_PROMPT =
+  "Use the boulot:scout skill to look for new roles for me and judge what it finds. " +
+  "Do not create any application folders and do not write a CV.";
+
+function startScout(who: string): string | null {
+  // The same model the app reads a job posting with: this is reading and sorting, not writing.
+  return startRun({ prompt: SCOUT_PROMPT, person: who, job: `scout-${who}`, label: "Looking for roles", kind: "scout", model: "claude-sonnet-5" });
+}
+
+/** Search now. The same run the morning does, asked for by hand. */
+app.post<{ Params: { who: string } }>("/api/:who/scout/run", async (req, reply) => {
+  const { who } = req.params;
+  if (!existsSync(join(VAULT, who))) return reply.code(404).send({ error: "no such person" });
+  if (!readFilter(VAULT, who)) return reply.code(409).send({ error: "No search is set up for this person yet." });
+  const refused = startScout(who);
+  if (refused) return reply.code(409).send({ error: refused });
+  markRun(VAULT, who);
+  return { started: true };
+});
+
+/*
+ * The same two steps for a Claude Code session, which has no app tools.
+ *
+ * The scout skill is one file used from both places. On the board it calls the
+ * tools; in a terminal it calls these, so the sweep, the clash rule and the
+ * record are the same code either way.
+ */
+app.post<{ Params: { who: string } }>("/api/:who/scout/sweep", async (req, reply) => {
+  const { who } = req.params;
+  if (!existsSync(join(VAULT, who))) return reply.code(404).send({ error: "no such person" });
+  return { found: await sweep(VAULT, who), taste: readTaste(VAULT, who) };
+});
+
+app.post<{ Params: { who: string }; Body: { verdicts?: unknown; taste?: string } }>(
+  "/api/:who/scout/save",
+  async (req, reply) => {
+    const { who } = req.params;
+    if (!existsSync(join(VAULT, who))) return reply.code(404).send({ error: "no such person" });
+    const verdicts = Array.isArray(req.body?.verdicts) ? (req.body!.verdicts as Parameters<typeof saveVerdicts>[2]) : [];
+    const r = saveVerdicts(VAULT, who, verdicts);
+    if (typeof req.body?.taste === "string" && req.body.taste.trim()) writeTaste(VAULT, who, req.body.taste);
+    return r;
+  },
+);
+
+/** "What you've told it", corrected by the person it is about. */
+app.put<{ Params: { who: string }; Body: { text?: string } }>("/api/:who/scout/taste", async (req, reply) => {
+  const { who } = req.params;
+  if (!existsSync(join(VAULT, who))) return reply.code(404).send({ error: "no such person" });
+  writeTaste(VAULT, who, String(req.body?.text ?? ""));
+  return { taste: readTaste(VAULT, who) };
+});
+
+/**
+ * Look every morning.
+ *
+ * The sweep is free, so it happens daily for anyone with a search set up, from
+ * seven. A judging run only follows when the sweep found something new, which
+ * on the first week's numbers is most days for nobody and about six postings a
+ * week for one person. If three runs are already going it tries again in ten
+ * minutes rather than queueing behind them.
+ */
+async function morningScout() {
+  const now = new Date();
+  if (now.getHours() < 7) return;
+  const day = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  for (const who of people(VAULT)) {
+    try {
+      if (!readFilter(VAULT, who) || scoutState(VAULT, who).lastRun === day) continue;
+      const found = await sweep(VAULT, who);
+      /*
+       * Do not pile more on someone who has not answered what is there.
+       *
+       * Six unanswered suggestions is two screens of the tray. Judging more
+       * would spend usage to lengthen a queue, and a long queue is the thing
+       * that stops people answering at all. The sweep above still ran, so
+       * nothing is lost: what it found waits its turn.
+       */
+      const waiting = readSuggestions(VAULT, who).filter((s) => s.status === "new").length;
+      if (found.length && waiting < 6 && startScout(who)) continue;
+      markRun(VAULT, who);
+    } catch (e) {
+      console.error(`  morning search for ${who} failed: ${(e as Error).message}`);
+    }
+  }
+}
+setTimeout(() => void morningScout(), 20_000).unref();
+setInterval(() => void morningScout(), 10 * 60_000).unref();
+
+/**
+ * Keep each person's dashboard.md true.
+ *
+ * It is the board as text, for the Claude Code session that loads it at start.
+ * Written at boot and once a minute after, and only when the text would
+ * change, so an edit to a status file from anywhere (the board, a skill, a
+ * text editor) shows up without anything having to remember to do it.
+ *
+ * A dashboard somebody kept by hand is never thrown away: the first time this
+ * meets one without its own mark on it, the old file is kept beside the new.
+ */
+function syncDashboards() {
+  for (const who of people(VAULT)) {
+    try {
+      const dir = join(VAULT, who);
+      const { applications } = readVault(dir);
+      const next = renderDashboard(displayPerson(who), applications, new Date());
+      const file = join(dir, "dashboard.md");
+      const prev = existsSync(file) ? readFileSync(file, "utf8") : null;
+      if (prev === next) continue;
+      if (prev !== null && !prev.includes(DASHBOARD_MARK)) writeFileSync(join(dir, "dashboard.hand-written.md"), prev);
+      writeFileSync(file, next);
+    } catch (e) {
+      console.error(`  dashboard for ${who} not written: ${(e as Error).message}`);
+    }
+  }
+}
+syncDashboards();
+setInterval(syncDashboards, 60_000).unref();
 
 const address = await app.listen({ port: PORT, host: "127.0.0.1" });
 
@@ -1058,6 +1423,10 @@ const MAX_CONCURRENT = 3;
 
 interface Job {
   id: string;
+  /** Whose application this is. A board only shows its own person's runs. */
+  person: string;
+  /** "scout" for a search. It has no application, so it must not draw a card. */
+  kind?: string | undefined;
   /** Application folder, once it is known. New applications learn it mid-run. */
   slug: string | null;
   /** Who it is for, as well as we currently know. Improves as the run goes. */
@@ -1125,6 +1494,8 @@ interface Ask {
   model?: string;
   /** What the user actually asked, in their words, for the record. */
   note?: string;
+  /** "scout" marks a search rather than an application. */
+  kind?: string;
 }
 
 /*
@@ -1152,6 +1523,8 @@ function startRun(msg: Ask): string | null {
     const previous = jobs.get(id);
     const job: Job = {
       id,
+      person,
+      ...(msg.kind ? { kind: msg.kind } : {}),
       ...(previous?.sessionId ? { sessionId: previous.sessionId } : {}),
       slug: msg.slug ?? null,
       /*
@@ -1259,6 +1632,7 @@ function startRun(msg: Ask): string | null {
 console.log(`Boulot on ${address}`);
 console.log(`  vault:  ${VAULT}${existsSync(VAULT) ? "" : "  (not found)"}`);
 console.log(`  people: ${people(VAULT).join(", ") || "none"}`);
+console.log(`  reviewers: ${reviewerNames().join(", ") || "NONE LOADED, check plugin/reviewers"}`);
 console.log(
   `  agent:  ${AUTH_MODE === "api-key" ? "API key (billed per token, capped per run)" : "Claude subscription (counts against your plan's limits)"}`,
 );

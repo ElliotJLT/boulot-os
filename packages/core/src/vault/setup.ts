@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, writeFileSync, readdirSync } from "node:fs";
-import { join } from "node:path";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { readMaster } from "./master.js";
 
 /**
@@ -182,4 +182,24 @@ export function peopleIn(vaultRoot: string): string[] {
   } catch {
     return [];
   }
+}
+
+/**
+ * Whose folder a path is in, if anyone's.
+ *
+ * A vault can hold two careers, and "inside the vault" stops being a strong
+ * enough boundary the moment it does: a run for one person could open the
+ * other's CV and still be inside. This answers the narrower question so the
+ * caller can refuse on it. Shared folders and anything outside the vault belong
+ * to nobody and return null.
+ *
+ * Compared without case, because the disk is. On macOS `../elliot/` opens
+ * `ELLIOT/`, and a check that only knew the folder's exact spelling would wave
+ * it through.
+ */
+export function personOwning(vaultRoot: string, target: string): string | null {
+  const rel = relative(resolve(vaultRoot), resolve(target));
+  if (!rel || rel.startsWith("..") || isAbsolute(rel)) return null;
+  const first = (rel.split(sep)[0] ?? "").toLowerCase();
+  return peopleIn(vaultRoot).find((p) => p.toLowerCase() === first) ?? null;
 }

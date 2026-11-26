@@ -5,6 +5,8 @@ description: Write cover letters and "why this company" application answers. Use
 
 # Application answers
 
+> **Where you are running.** Every path in this skill is relative to the job seeker's own folder: the one holding `cv-master.md` and `active/`. In the Boulot app you are already in it and you have the `boulot_*` tools. In a plain Claude Code session, find that folder first. If the vault holds more than one person, establish whose session this is before reading anything, and never open another person's folder. Without the app's tools: `date +%F` stands in for `boulot_today`, `WebFetch` for `boulot_fetch_job`, and the `pdf` skill for `boulot_render_pdf`. If that folder has a `CLAUDE.md`, it holds standing instructions for this person: follow them.
+
 ## Two files, and they are not interchangeable
 
 This skill covers two artifacts. They read alike and they live apart.
@@ -87,3 +89,13 @@ one gets a home. Not a heading each: a sentence each, in the flow.
 Research first, write once. One draft, not nine. Use subagents for research, not
 for producing competing drafts to pick between: that produces an average, and an
 average cover letter is a rejected one.
+
+## Before you show it
+
+Most rejections come with no feedback, so the only thing that can be learned from is what was sent. Check the draft once against what has already gone wrong:
+
+1. Read `archive/learning.md` (its rules for next applications) and `profile/outcomes.md`, if they exist. If the draft repeats something those files say cost an application, fix it.
+2. Read it as this particular employer. Is any claim riskier for them than for anyone else? A line about outperforming a company is one thing to a stranger and another to that company's partner.
+3. Check every number and name against `cv-master.md`. If it is not there, it does not go in.
+
+Then show one draft.

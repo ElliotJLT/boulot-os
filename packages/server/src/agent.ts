@@ -1,11 +1,12 @@
 import { query, createSdkMcpServer, tool } from "@anthropic-ai/claude-agent-sdk";
-import { whatWorked, readVault, readDetails } from "@boulot/core";
+import { whatWorked, readVault, readDetails, classify, headline, interviewHappened, readRules, personOwning } from "@boulot/core";
 import { z } from "zod";
 import { spawnSync } from "node:child_process";
 import { recordCost, USD_TO_GBP } from "./usage.js";
 import { resolve, relative, isAbsolute, dirname, basename } from "node:path";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { fetchJob } from "./boards.js";
+import { sweep, saveVerdicts, readTaste, writeTaste, readSuggestions } from "./scout.js";
 
 /**
  * The agent bridge.
@@ -114,6 +115,8 @@ function describe(name: string, input: Record<string, unknown>): string {
           boulot_render_pdf: "Rendering the PDF",
           boulot_today: "Checking today's date",
           boulot_fetch_job: "Reading the job posting",
+          boulot_scout_sweep: "Reading the job boards",
+          boulot_scout_save: "Saving what it found",
         }[
           name.replace("mcp__boulot__", "")
         ] ?? "Working";
@@ -215,6 +218,61 @@ function boulotTools(vaultRoot: string, rendererPath: string, cwd: string) {
         },
       ),
 
+      tool(
+        "boulot_scout_sweep",
+        "Look for newly posted roles for this person. Reads the public job boards of a list of " +
+          "companies, keeps the ones whose title and location match what the person has asked for, " +
+          "and returns those not seen before: at most six, newest first, each with an id. It " +
+          "decides nothing. Read each posting with boulot_fetch_job before judging it. Also returns " +
+          "what the person has said so far about earlier suggestions.",
+        {},
+        async () => {
+          const person = basename(cwd);
+          const found = await sweep(vaultRoot, person);
+          const answered = readSuggestions(vaultRoot, person)
+            .filter((s) => s.status === "yes" || s.status === "no")
+            .slice(-40)
+            .map((s) => `- ${s.status.toUpperCase()}: ${s.company}, ${s.role}${s.lane ? ` [${s.lane}]` : ""}${s.reason ? ` (${s.reason})` : ""}${s.note ? `: "${s.note}"` : ""}`);
+          const taste = readTaste(vaultRoot, person);
+          const text = [
+            found.length ? `${found.length} new posting(s) to judge:` : "Nothing new since the last look.",
+            ...found.map((s) => `- id ${s.id} | ${s.company} | ${s.role} | ${s.location} | posted ${s.published || "?"}${s.pay ? ` | ${s.pay}` : ""} | ${s.url}`),
+            "",
+            answered.length ? "Their answers so far:" : "They have not answered any suggestion yet.",
+            ...answered,
+            "",
+            taste ? `What they have told it (they may have edited this, so it outranks your reading of the answers):\n${taste}` : "",
+          ].filter((l) => l !== "").join("\n");
+          return { content: [{ type: "text", text }] };
+        },
+      ),
+
+      tool(
+        "boulot_scout_save",
+        "Record what you made of each posting from boulot_scout_sweep, and the short summary of " +
+          "what this person wants. A posting with show=true appears on their board as a suggestion; " +
+          "show=false drops it quietly. Every posting from the sweep must get a verdict.",
+        {
+          verdicts: z.array(
+            z.object({
+              id: z.string().describe("The id from boulot_scout_sweep"),
+              show: z.boolean().describe("False when the posting has a hard requirement they do not meet, or is plainly not their kind of job"),
+              company: z.string().optional().describe("The company's name as it writes it"),
+              why: z.string().optional().describe("One line, under 90 characters: why this person. From their record, never invented"),
+              stretch: z.string().optional().describe("One line, under 90 characters: where it is a stretch or what is not known"),
+              lane: z.string().optional().describe("Two or three words for the kind of job, reused across suggestions so answers can be compared"),
+            }),
+          ),
+          taste: z.string().optional().describe("At most three plain lines on what their answers show they want. Omit if they have answered nothing new"),
+        },
+        async ({ verdicts, taste }) => {
+          const person = basename(cwd);
+          const r = saveVerdicts(vaultRoot, person, verdicts);
+          if (taste?.trim()) writeTaste(vaultRoot, person, taste);
+          return { content: [{ type: "text", text: `${r.shown} suggested, ${r.skipped} dropped.` }] };
+        },
+      ),
+
       tool("boulot_today", "Get today's date in YYYY-MM-DD form.", {}, async () => ({
         content: [{ type: "text", text: new Date().toISOString().slice(0, 10) }],
       })),
@@ -276,7 +334,9 @@ function boulotTools(vaultRoot: string, rendererPath: string, cwd: string) {
           const pdfOut = resolve(dirname(cv), "cv.pdf");
 
           for (const [label, abs] of [["cvPath", cv], ["outputPath", pdfOut]] as const) {
-            if (!insideVault(vaultRoot, abs)) {
+            // Inside the vault and not in someone else's folder: see the hook below.
+            const owner = personOwning(vaultRoot, abs);
+            if (!insideVault(vaultRoot, abs) || (owner !== null && owner !== basename(cwd))) {
               return {
                 content: [
                   {
@@ -331,53 +391,104 @@ export const DEFAULT_BUDGET_USD = 1.5;
  *
  * The doctrine they exist to serve: if all three agree, the exercise failed.
  */
-const REVIEWERS: Record<string, {
+/**
+ * Where the skill pack is. In a desktop bundle it sits beside the server, not
+ * two levels up, which is what the override is for.
+ */
+const PLUGIN_DIR = process.env.BOULOT_PLUGIN ?? resolve(import.meta.dirname, "../../plugin");
+
+interface Reviewer {
   description: string;
   prompt: string;
   model: string;
   tools: string[];
   maxTurns: number;
-}> = {
-  "hiring-manager": {
-    description:
-      "Reads a CV draft as the person who wrote the job description. Use during CV tailoring to get relevance scoring and the ordering a hiring manager would want.",
-    model: "sonnet",
-    tools: ["Read"],
-    maxTurns: 4,
-    prompt:
-      "You are the hiring manager who wrote this job description. You are not the candidate's friend.\n\n" +
-      "Read the JD and the CV draft. Answer: what are you actually worried about in this hire? " +
-      "What would make you stop reading? What single thing would make you say 'interview this one'?\n\n" +
-      "Score every bullet 1 to 5 on relevance to THIS posting, and return the ordering you would want. " +
-      "Be blunt about anything that reads as padding. Return the scores and the ordering, nothing else.",
-  },
-  reviewer: {
-    description:
-      "Reads a CV draft against the job description and returns the three highest-impact edits. Use during CV tailoring.",
-    model: "sonnet",
-    tools: ["Read"],
-    maxTurns: 4,
-    prompt:
-      "You are a sharp second reader. Read the CV draft against the JD.\n\n" +
-      "Where is a claim unsupported? Where is it generic when it could be specific? Where would a " +
-      "recruiter skim past?\n\n" +
-      "Return exactly THREE edits: the three that would improve the draft most. Not a teardown, not a " +
-      "list of everything wrong. The three that matter. Quote the line and give the replacement.",
-  },
-  strategist: {
-    description:
-      "Reads the job description against the full master CV to find underplayed experience. Use during CV tailoring.",
-    model: "sonnet",
-    tools: ["Read"],
-    maxTurns: 4,
-    prompt:
-      "You look for what is being left out.\n\n" +
-      "Read the JD against the candidate's FULL master CV, not just the draft. What experience is being " +
-      "underplayed? What is the non-obvious connection between this background and this role?\n\n" +
-      "Return exactly THREE bullets that exist in the master CV, are missing from the draft, and should " +
-      "not be. Quote each one and say why it belongs. Never invent experience.",
-  },
-};
+}
+
+/**
+ * The reviewers' briefs live in the pack, one file each.
+ *
+ * They were written out here, and then again for anyone using the same skills
+ * from Claude Code, where `tailor-cv` asks for three subagents by name and
+ * found none. Two copies of a brief is two briefs within a month. So the files
+ * in `plugin/reviewers/` are the only copy: this parses them, and a Claude Code
+ * session links to the same files as ordinary subagents.
+ *
+ * The turn limit stays here. It is a fact about how the app runs them, not
+ * about who they are.
+ *
+ * A missing or unreadable file is logged and skipped rather than thrown. The
+ * board is still worth opening without the reviewers, and `tailor-cv` only runs
+ * them when a review was asked for.
+ */
+function loadReviewers(dir: string): Record<string, Reviewer> {
+  const out: Record<string, Reviewer> = {};
+  for (const name of ["hiring-manager", "reviewer", "strategist"]) {
+    try {
+      const m = /^---\n([\s\S]*?)\n---\n([\s\S]*)$/.exec(readFileSync(resolve(dir, `${name}.md`), "utf8"));
+      if (!m) throw new Error("no frontmatter");
+      const fm: Record<string, string> = {};
+      for (const line of m[1]!.split("\n")) {
+        const at = line.indexOf(":");
+        if (at > 0) fm[line.slice(0, at).trim()] = line.slice(at + 1).trim();
+      }
+      const prompt = m[2]!.trim();
+      if (!fm.description || !prompt) throw new Error("no description or no brief");
+      out[name] = {
+        description: fm.description,
+        prompt,
+        model: fm.model || "sonnet",
+        tools: (fm.tools || "Read").split(",").map((s) => s.trim()).filter(Boolean),
+        maxTurns: 4,
+      };
+    } catch (e) {
+      console.error(`  reviewer "${name}" not loaded from ${dir}: ${(e as Error).message}`);
+    }
+  }
+  return out;
+}
+
+const REVIEWERS = loadReviewers(resolve(PLUGIN_DIR, "reviewers"));
+export const reviewerNames = (): string[] => Object.keys(REVIEWERS);
+
+/**
+ * What this person has asked for, in their own folder.
+ *
+ * The app loads no settings files, on purpose: it must behave the same on any
+ * machine. But a `CLAUDE.md` inside the person's own folder is not a machine
+ * setting, it is theirs, and a Claude Code session opened there reads it. If
+ * the app ignored it, the same skill would follow a person's rules in one place
+ * and not the other, which is exactly the drift one pack is meant to end.
+ *
+ * `@file` lines are dropped. They are an instruction to Claude Code to load a
+ * file, and the app already carries what it knows about the person.
+ */
+function standingInstructions(vaultRoot: string, person: string): string {
+  const file = resolve(vaultRoot, person, "CLAUDE.md");
+  if (!existsSync(file)) return "";
+  let text: string;
+  try {
+    text = readFileSync(file, "utf8");
+  } catch {
+    return "";
+  }
+  const kept = text
+    .split("\n")
+    .filter((l) => !l.startsWith("@") && !l.startsWith("(If you are reading this file with a tool"))
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+  if (!kept) return "";
+  return [
+    "# Standing instructions for this person",
+    "",
+    "From the CLAUDE.md in their own folder. Follow them. Paths in it are relative",
+    "to that folder, and tools it names that you do not have are simply not",
+    "available here: carry on without them.",
+    "",
+    kept.slice(0, 8000),
+  ].join("\n");
+}
 
 /**
  * The consolidated memory, injected once per run.
@@ -427,6 +538,54 @@ function memoryContext(vaultRoot: string, person: string): string {
    * the writing rather than only to the person doing the remembering.
    */
   const outcomes = read("profile", "outcomes.md");
+  /*
+   * The rules this person decides by.
+   *
+   * Deal-breakers below rule a role out. These say what a good next step looks
+   * like when nothing is wrong with either option, which is the harder call and
+   * the one that gets made worst under pressure.
+   */
+  let rules = "";
+  try {
+    const r = readRules(resolve(vaultRoot, person));
+    rules = r?.rules.length
+      ? r.rules.map((x) => `- ${x.text}${x.since ? ` (set ${x.since})` : ""}`).join("\n")
+      : "";
+  } catch {
+    /* A prompt is still usable without them. */
+  }
+
+
+
+  /*
+   * The same computed verdict the Insights page shows.
+   *
+   * Without it the model is handed ten paragraphs of other people's prose and
+   * asked to notice a pattern in passing, on every run, which it will do
+   * differently each time. Two summaries of one dataset disagreeing is worse
+   * than either being blunt, so both readers get the identical sentence and it
+   * is derived in one place.
+   */
+  let pattern = "";
+  try {
+    const { applications } = readVault(resolve(vaultRoot, person));
+    const rows = applications
+      .filter((a) => a.outcome === "rejected" || a.outcome === "withdrawn")
+      .map((a) => {
+        const f = resolve(vaultRoot, person, a.bucket, a.slug, "outcome.md");
+        if (!existsSync(f)) return null;
+        const body = readFileSync(f, "utf8")
+          .replace(/^---\n[\s\S]*?\n---\n/, "")
+          .trim()
+          .replace(/^#[^\n]*\n?/, "")
+          .trim();
+        return body ? { interviewed: interviewHappened(a), reasons: classify(body) } : null;
+      })
+      .filter((r): r is NonNullable<typeof r> => r !== null);
+    pattern = headline(rows) ?? "";
+  } catch {
+    /* A prompt is still usable without it. */
+  }
 
   /*
    * Deal-breakers, above everything else in the prompt.
@@ -509,6 +668,21 @@ function memoryContext(vaultRoot: string, person: string): string {
     "different tool and are not available here. Do not try them, and do not search",
     "for them inside the vault either. If something is not here, say so and carry on.",
     "",
+    ...(rules
+      ? [
+          "# The rules they decide by",
+          "",
+          "Their own principles, in their words. Deal-breakers rule a role out; these",
+          "say what a good next step looks like when nothing is wrong with either",
+          "option. Use them to argue for or against a role rather than to describe it,",
+          "and say plainly when a role satisfies none of them. A rule with an old date",
+          "beside it is evidence about the past: if the pipeline has stopped matching",
+          "it, that is worth raising rather than working around.",
+          "",
+          rules,
+          "",
+        ]
+      : []),
     ...(breakers
       ? [
           "# Deal-breakers",
@@ -533,6 +707,16 @@ function memoryContext(vaultRoot: string, person: string): string {
           "a pattern across several is worth acting on. Do not repeat a framing that",
           "has been noted here as having failed.",
           "",
+          ...(pattern
+            ? [
+                `**The recurring reason, counted across every recorded rejection: ${pattern}**`,
+                "",
+                "That is computed from their words, not inferred. Treat it as the standing",
+                "brief: the next application should answer it rather than restate whatever",
+                "the last one led with.",
+                "",
+              ]
+            : []),
           outcomes,
           "",
         ]
@@ -582,7 +766,7 @@ export async function run({
 }: RunOptions): Promise<string | undefined> {
   const cwd = resolve(vaultRoot, person);
   let newSessionId: string | undefined;
-  const memory = memoryContext(vaultRoot, person);
+  const memory = [standingInstructions(vaultRoot, person), memoryContext(vaultRoot, person)].filter(Boolean).join("\n\n");
   /** Refused reads so far, so the message can get firmer rather than repeat. */
   let refusals = 0;
 
@@ -595,7 +779,7 @@ export async function run({
       ...(memory ? { systemPrompt: { type: "preset" as const, preset: "claude_code" as const, append: memory } } : {}),
       // Overridable for the same reason as the renderer: inside the desktop
       // bundle the skill pack sits beside the server, not two levels up.
-      plugins: [{ type: "local", path: process.env.BOULOT_PLUGIN ?? resolve(import.meta.dirname, "../../plugin") }],
+      plugins: [{ type: "local", path: PLUGIN_DIR }],
       disallowedTools: DENIED,
       mcpServers: { boulot: boulotTools(vaultRoot, rendererPath, cwd) },
       agents: REVIEWERS,
@@ -609,6 +793,8 @@ export async function run({
         "mcp__boulot__boulot_today",
         "mcp__boulot__boulot_fetch_job",
         "mcp__boulot__boulot_render_pdf",
+        "mcp__boulot__boulot_scout_sweep",
+        "mcp__boulot__boulot_scout_save",
         "Read",
         "Glob",
         "Grep",
@@ -637,6 +823,44 @@ export async function run({
             hooks: [
               async (input: unknown) => {
                 const i = input as { tool_name?: string; tool_input?: Record<string, unknown> };
+
+                /*
+                 * One person's run stays out of the other person's folder.
+                 *
+                 * The vault can hold two careers. "Inside the vault" was the
+                 * only boundary, which was enough while the app opened one
+                 * person: now a run for one of them could read the other's CV,
+                 * or write into it, and pass. Reading counts as much as
+                 * writing here, because what a run reads ends up in what it
+                 * writes, and one person's history in the other's application
+                 * is the failure this exists to prevent.
+                 *
+                 * Checked for every tool that takes a path, not only the ones
+                 * that write, and before anything else so no later rule can
+                 * let it through.
+                 */
+                const me = basename(cwd);
+                for (const key of ["file_path", "path", "pattern"] as const) {
+                  const v = i.tool_input?.[key];
+                  if (typeof v !== "string") continue;
+                  // A Grep pattern is a regex, not a place. Only a Glob's is a path.
+                  if (key === "pattern" && i.tool_name !== "Glob") continue;
+                  const literal = key === "pattern" ? (v.split(/[*?[{]/)[0] ?? "") : v;
+                  const owner = personOwning(vaultRoot, isAbsolute(literal) ? literal : resolve(cwd, literal));
+                  if (owner && owner !== me) {
+                    return {
+                      hookSpecificOutput: {
+                        hookEventName: "PreToolUse" as const,
+                        permissionDecision: "deny" as const,
+                        permissionDecisionReason:
+                          `${v} is in another person's folder. You are working for the person whose ` +
+                          `folder is ${cwd} and nothing outside it about anyone else is yours to read ` +
+                          `or change. Continue with what is in ${cwd}.`,
+                      },
+                    };
+                  }
+                }
+
                 const path = i.tool_input?.file_path;
                 if (typeof path !== "string") return { continue: true };
                 const abs = isAbsolute(path) ? path : resolve(cwd, path);

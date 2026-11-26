@@ -5,6 +5,8 @@ description: Write to a founder or hiring manager at a company with no open role
 
 # Outreach
 
+> **Where you are running.** Every path in this skill is relative to the job seeker's own folder: the one holding `cv-master.md` and `active/`. In the Boulot app you are already in it and you have the `boulot_*` tools. In a plain Claude Code session, find that folder first. If the vault holds more than one person, establish whose session this is before reading anything, and never open another person's folder. Without the app's tools: `date +%F` stands in for `boulot_today`, `WebFetch` for `boulot_fetch_job`, and the `pdf` skill for `boulot_render_pdf`. If that folder has a `CLAUDE.md`, it holds standing instructions for this person: follow them.
+
 Every other skill answers a posting. This one is for the case where there is no
 posting: a company that raised two to five months ago, needs the person and has
 not written the advert yet. No JD to mirror, no CV to tailor against, nobody
