@@ -13,14 +13,16 @@ What you produce is a suggestion, not an application. Do not create a folder in 
 
 ## Step 1: Get what is new
 
-- **In the app:** call `boulot_scout_sweep`. It returns up to six postings not seen before, each with an id, plus every answer the person has given to earlier suggestions and their own summary of what they want.
+- **In the app:** call `boulot_scout_sweep`. It returns up to six postings not seen before, each with an id, plus every answer the person has given to earlier suggestions, their own summary of what they want, the companies held back, and how many answers they have given since that summary was last written.
 - **In a Claude Code session:** ask the running app (the port it printed at start, 4319 unless changed):
 
   ```bash
   curl -s -X POST http://localhost:<port>/api/<PERSON>/scout/sweep
   ```
 
-If nothing is new, say so in one line and stop. An empty search is a normal result, not a reason to widen it.
+In a terminal the same things come back as `found`, `taste`, `held` and `answersSinceTaste`.
+
+If nothing is new and there are no answers since the summary was written, say so in one line and stop. An empty search is a normal result, not a reason to widen it. If nothing is new but there are answers since the summary, skip to Step 5: the summary is still owed.
 
 ## Step 2: Read before you judge
 
@@ -51,7 +53,7 @@ Rules for both lines:
 
 ## Step 4: Fewer and better
 
-Keep at most four from one search. If more than four survive, keep the four that differ most from each other, not the four most alike: answers to varied suggestions say more about what they want. Drop the rest with `show: false`.
+Keep at most three from one search. If more than three survive, keep the three that differ most from each other, not the three most alike: answers to varied suggestions say more about what they want. Drop the rest with `show: false`. The app enforces the three: a fourth marked to show is not shown, it is read again tomorrow at the cost of another read.
 
 If they have answered nothing yet, lean towards variety. If they have answered a lot, lean towards what they said yes to, with one that tests the edge of it.
 
@@ -62,13 +64,20 @@ If they have answered nothing yet, lean towards variety. If they have answered a
 
   ```bash
   curl -s -X POST -H 'Content-Type: application/json' \
-    -d '{"verdicts":[{"id":"…","show":true,"company":"…","why":"…","stretch":"…","lane":"…"}],"taste":"…"}' \
+    -d '{"verdicts":[{"id":"…","show":true,"company":"…","why":"…","stretch":"…","lane":"…"}],"taste":"…","holdCompanies":["…"]}' \
     http://localhost:<port>/api/<PERSON>/scout/save
   ```
 
-If they have given new answers since the summary was written, pass `taste`: at most three plain lines on what their answers show. "Yes to government and enablement work. No to five days in the office. Pay matters below £80k." Write only what the answers support, and write it so they can correct it, because they will read it and it is about them. If there are no new answers, leave it out.
+**The summary is not optional.** If the sweep said there are answers since the summary was last written (any number above zero), you must pass `taste`, rewritten to take those answers in. Start from the summary they already have, because they may have corrected it by hand and what they wrote outranks your reading: keep their lines, change only what the new answers change. A few plain lines on what their answers show. "Yes to government and enablement work. No to five days in the office. Pay matters below £80k." Write only what the answers support, and write it so they can correct it, because they will read it and it is about them. If the save comes back saying the summary is still owed, call it again with an empty `verdicts` list and the `taste`. If the sweep said there are no answers since the summary, leave `taste` out: do not rewrite what they have not added to.
 
-Finish with one line: how many you suggested and how many you dropped.
+**Holding a company back.** A no about a role is about the role. A no about a company is about every role there, and the title filter cannot know that, so say it: pass the company in `holdCompanies` when either is true.
+
+- Two of their answers say no to the same company.
+- One answer's own note is plainly about the company and not the job: "been rejected by them several times", "anything Harvey, no", or the reason tapped is "Company".
+
+Spell it as it appears in their answers. Never hold back a company they have not said no to: not because it resembles one they turned down, and not on your own reading of what they would want. The app checks each name against their answers and refuses any that fails. They can see the list on their board and take a company back off it, and from then on nothing from a held company is found, so do not propose one already on the list.
+
+Finish with one line: how many you suggested and how many you dropped, and any company newly held back.
 
 ## Never
 

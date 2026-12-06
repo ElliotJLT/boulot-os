@@ -6,7 +6,7 @@ import { recordCost, USD_TO_GBP } from "./usage.js";
 import { resolve, relative, isAbsolute, dirname, basename } from "node:path";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { fetchJob } from "./boards.js";
-import { sweep, saveVerdicts, readTaste, writeTaste, readSuggestions } from "./scout.js";
+import { sweep, saveRun, readTaste, readSuggestions, readHeld, answersSinceTaste, MAX_SHOWN } from "./scout.js";
 
 /**
  * The agent bridge.
@@ -234,6 +234,8 @@ function boulotTools(vaultRoot: string, rendererPath: string, cwd: string) {
             .slice(-40)
             .map((s) => `- ${s.status.toUpperCase()}: ${s.company}, ${s.role}${s.lane ? ` [${s.lane}]` : ""}${s.reason ? ` (${s.reason})` : ""}${s.note ? `: "${s.note}"` : ""}`);
           const taste = readTaste(vaultRoot, person);
+          const held = readHeld(vaultRoot, person);
+          const owed = answersSinceTaste(vaultRoot, person);
           const text = [
             found.length ? `${found.length} new posting(s) to judge:` : "Nothing new since the last look.",
             ...found.map((s) => `- id ${s.id} | ${s.company} | ${s.role} | ${s.location} | posted ${s.published || "?"}${s.pay ? ` | ${s.pay}` : ""} | ${s.url}`),
@@ -242,7 +244,13 @@ function boulotTools(vaultRoot: string, rendererPath: string, cwd: string) {
             ...answered,
             "",
             taste ? `What they have told it (they may have edited this, so it outranks your reading of the answers):\n${taste}` : "",
-          ].filter((l) => l !== "").join("\n");
+            "",
+            held.length ? `Companies held back (nothing from these is ever found): ${held.join(", ")}` : "No company is held back yet.",
+            "",
+            owed > 0
+              ? `${owed} answer(s) since the summary was last written. You MUST pass a rewritten taste to boulot_scout_save, even if nothing new is suggested.`
+              : "No answers since the summary was written: leave taste out.",
+          ].filter((l, i, all) => l !== "" || (i > 0 && all[i - 1] !== "")).join("\n");
           return { content: [{ type: "text", text }] };
         },
       ),
@@ -251,7 +259,8 @@ function boulotTools(vaultRoot: string, rendererPath: string, cwd: string) {
         "boulot_scout_save",
         "Record what you made of each posting from boulot_scout_sweep, and the short summary of " +
           "what this person wants. A posting with show=true appears on their board as a suggestion; " +
-          "show=false drops it quietly. Every posting from the sweep must get a verdict.",
+          `show=false drops it quietly. Every posting from the sweep must get a verdict. At most ${MAX_SHOWN} ` +
+          "are shown from one run; any more marked show=true are left for the next run.",
         {
           verdicts: z.array(
             z.object({
@@ -263,13 +272,28 @@ function boulotTools(vaultRoot: string, rendererPath: string, cwd: string) {
               lane: z.string().optional().describe("Two or three words for the kind of job, reused across suggestions so answers can be compared"),
             }),
           ),
-          taste: z.string().optional().describe("At most three plain lines on what their answers show they want. Omit if they have answered nothing new"),
+          taste: z
+            .string()
+            .optional()
+            .describe("A few plain lines on what their answers show they want. Required whenever the sweep said there are answers since the summary was written; omit otherwise"),
+          holdCompanies: z
+            .array(z.string())
+            .optional()
+            .describe("Companies to stop reading altogether. Only one they have said no to twice, or once with a note plainly about the company. Spelled as in their answers"),
         },
-        async ({ verdicts, taste }) => {
+        async ({ verdicts, taste, holdCompanies }) => {
           const person = basename(cwd);
-          const r = saveVerdicts(vaultRoot, person, verdicts);
-          if (taste?.trim()) writeTaste(vaultRoot, person, taste);
-          return { content: [{ type: "text", text: `${r.shown} suggested, ${r.skipped} dropped.` }] };
+          const r = saveRun(vaultRoot, person, { verdicts, taste, holdCompanies });
+          const lines = [`${r.shown} suggested, ${r.skipped} dropped.`];
+          if (r.held) lines.push(`${r.held} more were marked to show than one run may show. They are left for the next run.`);
+          if (r.holdAdded.length) lines.push(`Held back from now on: ${r.holdAdded.join(", ")}.`);
+          if (r.holdRefused.length) lines.push(`Not held back, because they have not said no to them: ${r.holdRefused.join(", ")}.`);
+          if (r.tasteOwed > 0) {
+            lines.push(
+              `NOT FINISHED: ${r.tasteOwed} answer(s) are not in the summary. Call boulot_scout_save again now with an empty verdicts list and the rewritten taste.`,
+            );
+          }
+          return { content: [{ type: "text", text: lines.join("\n") }] };
         },
       ),
 
