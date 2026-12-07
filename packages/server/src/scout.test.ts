@@ -201,11 +201,15 @@ describe("one job advertised several times", () => {
     expect(variantOf("AI Deployment Strategist (EMEA)").base).toBe("AI Deployment Strategist");
     expect(variantOf("Senior Product Manager (Growth)")).toEqual({ base: "Senior Product Manager (Growth)", tag: "" });
     expect(variantOf("Senior Product Manager (Licensing & Billing)").tag).toBe("");
+    // A language nobody thought to list is still a language when the tag says "speaking".
+    expect(variantOf("Strategist, Agent Development (Flemish speaking)").base).toBe("Strategist, Agent Development");
+    expect(variantOf("Strategist, Agent Development (Klingon Speaker)").tag).toBe("Klingon Speaker");
+    expect(variantOf("Coach (Public Speaking)").tag).toBe("");
   });
 
   it("keeps one of six, in a language from the profile", async () => {
     person(P, { include: "manager" }, "# Sam\n\n- Languages: French (native), English (native)\n- Sold into the German market\n");
-    expect(profileLanguages(vault, P)).toEqual(["english", "french"]);
+    expect(profileLanguages(vault, P)).toEqual(["french", "english"]);
     open({
       sierra: ["German", "French", "Spanish", "Arabic", "Italian", "Japanese"].map((l, i) => ({
         title: `Product Manager, Agent Development (${l} speaking)`,
@@ -215,6 +219,19 @@ describe("one job advertised several times", () => {
     const { found } = await sweepReport(vault, P);
     expect(found.map((s) => s.role)).toEqual(["Product Manager, Agent Development (French speaking)"]);
     expect(roles("skipped")).toHaveLength(5);
+  });
+
+  it("keeps the version in the language they list first", async () => {
+    person(P, { include: "strategist" }, "- Languages: French (native), English (native), Spanish (fluent)\n");
+    open({
+      sierra: [
+        { title: "Strategist, Agent Development (Spanish speaking)", id: "1", publishedAt: "2026-12-05" },
+        { title: "Strategist, Agent Development (French speaking)", id: "2", publishedAt: "2026-11-01" },
+        { title: "Strategist, Agent Development (Flemish speaking)", id: "3", publishedAt: "2026-12-06" },
+        { title: "Strategist, Agent Development", id: "4", publishedAt: "2026-12-06" },
+      ],
+    });
+    expect((await sweepReport(vault, P)).found.map((s) => s.role)).toEqual(["Strategist, Agent Development (French speaking)"]);
   });
 
   it("prefers the untagged posting when no language matches, and keeps different jobs apart", async () => {

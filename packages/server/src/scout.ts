@@ -447,7 +447,8 @@ export function boardKey(url: string): string {
 const LANGUAGES = [
   "english", "french", "spanish", "german", "italian", "dutch", "portuguese", "arabic", "japanese", "korean",
   "chinese", "mandarin", "cantonese", "swedish", "norwegian", "danish", "finnish", "polish", "turkish", "hebrew",
-  "hindi", "russian", "greek", "czech",
+  "hindi", "russian", "greek", "czech", "flemish", "catalan", "hungarian", "romanian", "ukrainian", "thai",
+  "vietnamese", "indonesian", "malay",
 ];
 const PLACES = [
   "emea", "apac", "amer", "americas", "latam", "dach", "nordics", "benelux", "mena", "uk", "uki", "us", "usa", "eu",
@@ -477,7 +478,11 @@ export function variantOf(title: string): { base: string; tag: string } {
       const words = inner.toLowerCase().replace(/\./g, "").split(/[^a-z]+/).filter(Boolean);
       const known = words.some((w) => LANGUAGES.includes(w) || PLACES.includes(w));
       const only = words.every((w) => LANGUAGES.includes(w) || PLACES.includes(w) || FILLER.includes(w));
-      if (!known || !only) return whole;
+      // "(Flemish speaking)" is a language tag whether or not the language is on the list
+      // above: the first live sweep kept it as a job of its own beside the French one.
+      const speaking =
+        words.length > 1 && words.length <= 4 && /^(speaking|speakers?)$/.test(words.at(-1)!) && !words.includes("public");
+      if (!speaking && (!known || !only)) return whole;
       tags.push(inner.trim());
       return "";
     })
@@ -486,7 +491,7 @@ export function variantOf(title: string): { base: string; tag: string } {
   return { base: base || title, tag: tags.join(", ") };
 }
 
-/** The languages this person lists in their profile, lower case. */
+/** The languages this person lists in their profile, lower case, in the order they list them. */
 export function profileLanguages(vault: string, person: string): string[] {
   const f = join(vault, person, "profile.md");
   if (!existsSync(f)) return [];
@@ -497,7 +502,11 @@ export function profileLanguages(vault: string, person: string): string[] {
     else if (under || /\blanguages?\s*:/i.test(line)) lines.push(line.toLowerCase());
   }
   const text = lines.join("\n");
-  return LANGUAGES.filter((l) => new RegExp(`\\b${l}\\b`).test(text));
+  // Their order, because people put their strongest first: native French before fluent Spanish.
+  return LANGUAGES.map((l) => ({ l, at: text.search(new RegExp(`\\b${l}\\b`)) }))
+    .filter((x) => x.at >= 0)
+    .sort((a, b) => a.at - b.at)
+    .map((x) => x.l);
 }
 
 /**
@@ -645,7 +654,9 @@ export async function sweepReport(vault: string, person: string): Promise<Sweep>
   const rank = (s: Suggestion) => {
     const tag = variantOf(s.role).tag.toLowerCase();
     if (!tag) return 1;
-    return langs.some((l) => new RegExp(`\\b${l}\\b`).test(tag)) ? 2 : 0;
+    // Above the untagged posting, and higher the earlier the language comes in their profile.
+    const at = langs.findIndex((l) => new RegExp(`\\b${l}\\b`).test(tag));
+    return at < 0 ? 0 : 2 + (langs.length - at) / (langs.length + 1);
   };
   const settled = new Set(list.filter((s) => s.status === "new" || s.status === "yes" || s.status === "no").map(keyOf));
   const groups = new Map<string, Suggestion[]>();
