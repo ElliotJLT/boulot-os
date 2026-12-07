@@ -43,7 +43,25 @@ import {
   momentum,
 } from "@boulot/core";
 import { run, reviewerNames } from "./agent.js";
-import { sweep, saveVerdicts, decide, readSuggestions, readFilter, readTaste, writeTaste, scoutState, markRun } from "./scout.js";
+import {
+  sweepReport,
+  saveRun,
+  decide,
+  readSuggestions,
+  readFilter,
+  readTaste,
+  writeTaste,
+  scoutState,
+  markRun,
+  readHeld,
+  writeHeld,
+  answersSinceTaste,
+  failuresToday,
+  noteFailure,
+  MAX_FAILURES,
+  WAITING_CAP,
+} from "./scout.js";
+import { wakeWatch } from "./awake.js";
 import { costToday } from "./usage.js";
 import { planUsage } from "./plan.js";
 
@@ -1251,7 +1269,10 @@ app.get<{ Params: { who: string } }>("/api/:who/suggestions", async (req, reply)
     suggestions: all.filter((s) => s.status === "new").sort((a, b) => b.published.localeCompare(a.published)),
     unjudged: all.filter((s) => s.status === "found").length,
     answered: all.filter((s) => s.status === "yes" || s.status === "no").length,
+    /** Of those answers, how many were a yes. The test of whether the search is any good. */
+    yes: all.filter((s) => s.status === "yes").length,
     taste: readTaste(VAULT, who),
+    held: readHeld(VAULT, who),
     lastSweep: state.lastSweep ?? null,
   };
 });
@@ -1286,9 +1307,36 @@ const SCOUT_PROMPT =
   "Use the boulot:scout skill to look for new roles for me and judge what it finds. " +
   "Do not create any application folders and do not write a CV.";
 
+const localDay = (d = new Date()): string =>
+  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+
+/** Fifteen seconds a beat: a gap in it is the Mac having been asleep. */
+const wake = wakeWatch();
+setInterval(() => wake.beat(), 15_000).unref();
+
 function startScout(who: string): string | null {
+  const startedAt = Date.now();
   // The same model the app reads a job posting with: this is reading and sorting, not writing.
-  return startRun({ prompt: SCOUT_PROMPT, person: who, job: `scout-${who}`, label: "Looking for roles", kind: "scout", model: "claude-sonnet-5" });
+  return startRun(
+    { prompt: SCOUT_PROMPT, person: who, job: `scout-${who}`, label: "Looking for roles", kind: "scout", model: "claude-sonnet-5" },
+    () => {
+      /*
+       * The run is over. Did it do its job?
+       *
+       * Saving verdicts is what marks the day, so a day still unmarked means
+       * the run ended with nothing saved. That counts against the three tries
+       * unless the Mac slept while it ran: a run cut off by the lid is not a
+       * broken login, and should not use up the morning.
+       */
+      if (scoutState(VAULT, who).lastRun === localDay()) return;
+      if (wake.sleptSince(startedAt)) {
+        console.error(`  search for ${who} was cut off by sleep; it will be tried again`);
+        return;
+      }
+      const n = noteFailure(VAULT, who);
+      console.error(`  search for ${who} ended with nothing saved (${n} of ${MAX_FAILURES} today)`);
+    },
+  );
 }
 
 /** Search now. The same run the morning does, asked for by hand. */
@@ -1298,7 +1346,8 @@ app.post<{ Params: { who: string } }>("/api/:who/scout/run", async (req, reply) 
   if (!readFilter(VAULT, who)) return reply.code(409).send({ error: "No search is set up for this person yet." });
   const refused = startScout(who);
   if (refused) return reply.code(409).send({ error: refused });
-  markRun(VAULT, who);
+  // Not marked as today's search here. Saving the verdicts does that, so a run
+  // that dies leaves the morning free to try again.
   return { started: true };
 });
 
@@ -1312,20 +1361,38 @@ app.post<{ Params: { who: string } }>("/api/:who/scout/run", async (req, reply) 
 app.post<{ Params: { who: string } }>("/api/:who/scout/sweep", async (req, reply) => {
   const { who } = req.params;
   if (!existsSync(join(VAULT, who))) return reply.code(404).send({ error: "no such person" });
-  return { found: await sweep(VAULT, who), taste: readTaste(VAULT, who) };
+  const { found } = await sweepReport(VAULT, who);
+  return {
+    found,
+    taste: readTaste(VAULT, who),
+    /** Above zero, the run must pass a rewritten `taste` when it saves. */
+    answersSinceTaste: answersSinceTaste(VAULT, who),
+    held: readHeld(VAULT, who),
+  };
 });
 
-app.post<{ Params: { who: string }; Body: { verdicts?: unknown; taste?: string } }>(
+app.post<{ Params: { who: string }; Body: { verdicts?: unknown; taste?: string; holdCompanies?: unknown } }>(
   "/api/:who/scout/save",
   async (req, reply) => {
     const { who } = req.params;
     if (!existsSync(join(VAULT, who))) return reply.code(404).send({ error: "no such person" });
-    const verdicts = Array.isArray(req.body?.verdicts) ? (req.body!.verdicts as Parameters<typeof saveVerdicts>[2]) : [];
-    const r = saveVerdicts(VAULT, who, verdicts);
-    if (typeof req.body?.taste === "string" && req.body.taste.trim()) writeTaste(VAULT, who, req.body.taste);
-    return r;
+    const verdicts = Array.isArray(req.body?.verdicts) ? (req.body!.verdicts as Parameters<typeof saveRun>[2]["verdicts"]) : [];
+    const hold = Array.isArray(req.body?.holdCompanies) ? req.body!.holdCompanies.filter((x): x is string => typeof x === "string") : [];
+    return saveRun(VAULT, who, {
+      verdicts,
+      ...(typeof req.body?.taste === "string" ? { taste: req.body.taste } : {}),
+      ...(hold.length ? { holdCompanies: hold } : {}),
+    });
   },
 );
+
+/** The companies held back, as the person wants the list to read. Theirs to add to and to take from. */
+app.put<{ Params: { who: string }; Body: { companies?: unknown } }>("/api/:who/scout/hold", async (req, reply) => {
+  const { who } = req.params;
+  if (!existsSync(join(VAULT, who))) return reply.code(404).send({ error: "no such person" });
+  const names = Array.isArray(req.body?.companies) ? req.body!.companies.filter((x): x is string => typeof x === "string") : [];
+  return { held: writeHeld(VAULT, who, names) };
+});
 
 /** "What you've told it", corrected by the person it is about. */
 app.put<{ Params: { who: string }; Body: { text?: string } }>("/api/:who/scout/taste", async (req, reply) => {
@@ -1343,26 +1410,54 @@ app.put<{ Params: { who: string }; Body: { text?: string } }>("/api/:who/scout/t
  * on the first week's numbers is most days for nobody and about six postings a
  * week for one person. If three runs are already going it tries again in ten
  * minutes rather than queueing behind them.
+ *
+ * The day is done when verdicts are saved or there is nothing to judge, and
+ * not before. Until then every tick tries again, up to three runs that ended
+ * with nothing saved. It also waits until the Mac has been awake for a minute
+ * and a half without a break: the tick that comes due overnight fires inside a
+ * wake too short to finish anything, and a run started there is a run wasted.
  */
+const SETTLE_MS = 90_000;
+let settling = false;
+
 async function morningScout() {
   const now = new Date();
   if (now.getHours() < 7) return;
-  const day = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  if (wake.awakeFor() < SETTLE_MS) {
+    if (!settling) {
+      settling = true;
+      setTimeout(() => {
+        settling = false;
+        void morningScout();
+      }, SETTLE_MS + 10_000).unref();
+    }
+    return;
+  }
+  const day = localDay(now);
   for (const who of people(VAULT)) {
     try {
       if (!readFilter(VAULT, who) || scoutState(VAULT, who).lastRun === day) continue;
-      const found = await sweep(VAULT, who);
+      if (jobs.get(`scout-${who}`)?.running) continue;
+      if (failuresToday(VAULT, who) >= MAX_FAILURES) continue;
+      const { found, read } = await sweepReport(VAULT, who);
+      // No board answered. That is the network, and says nothing about today.
+      if (!read) continue;
       /*
        * Do not pile more on someone who has not answered what is there.
        *
        * Six unanswered suggestions is two screens of the tray. Judging more
        * would spend usage to lengthen a queue, and a long queue is the thing
        * that stops people answering at all. The sweep above still ran, so
-       * nothing is lost: what it found waits its turn.
+       * nothing is lost: what it found waits its turn, and what has waited
+       * ten days is taken down by the sweep, so this cannot hold for longer.
        */
       const waiting = readSuggestions(VAULT, who).filter((s) => s.status === "new").length;
-      if (found.length && waiting < 6 && startScout(who)) continue;
-      markRun(VAULT, who);
+      if (!found.length || waiting >= WAITING_CAP) {
+        markRun(VAULT, who);
+        continue;
+      }
+      // Refused (three runs going) or started: either way the next tick looks again.
+      startScout(who);
     } catch (e) {
       console.error(`  morning search for ${who} failed: ${(e as Error).message}`);
     }
@@ -1506,7 +1601,7 @@ interface Ask {
  * to be able to start the preparation too, and that decision is made on the
  * server. Returns a refusal string, or null when the run is away.
  */
-function startRun(msg: Ask): string | null {
+function startRun(msg: Ask, onDone?: () => void): string | null {
   {
     // Checked by every caller, restated here so the closure below has a string.
     const prompt = msg.prompt;
@@ -1623,6 +1718,11 @@ function startRun(msg: Ask): string | null {
     } finally {
       job.running = false;
       broadcast({ t: "job", job: id, slug: job.slug, company: job.company, label: job.label, running: false });
+      try {
+        onDone?.();
+      } catch {
+        /* bookkeeping for the caller; the run itself is over */
+      }
     }
     })();
     return null;

@@ -19,7 +19,11 @@ interface Tray {
   suggestions: Suggestion[];
   unjudged: number;
   answered: number;
+  /** How many of those answers were a yes. */
+  yes: number;
   taste: string;
+  /** Companies nothing is ever suggested from. */
+  held: string[];
   lastSweep: string | null;
 }
 
@@ -78,6 +82,7 @@ export function Suggested({
   const box = useRef<HTMLTextAreaElement | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
+  const [holding, setHolding] = useState<string | null>(null);
 
   const load = () =>
     fetch(`/api/${who}/suggestions`)
@@ -90,6 +95,7 @@ export function Suggested({
     setOpen(null);
     setDeclining(false);
     setEditing(null);
+    setHolding(null);
     setNote(null);
     void load();
   }, [who]);
@@ -138,7 +144,11 @@ export function Suggested({
 
   const answer = async (s: Suggestion, status: "yes" | "no", reason?: string, note?: string) => {
     // Gone at once: waiting on a round trip to remove a card you just dismissed feels broken.
-    setTray((t) => (t ? { ...t, suggestions: t.suggestions.filter((x) => x.id !== s.id), answered: t.answered + 1 } : t));
+    setTray((t) =>
+      t
+        ? { ...t, suggestions: t.suggestions.filter((x) => x.id !== s.id), answered: t.answered + 1, yes: t.yes + (status === "yes" ? 1 : 0) }
+        : t,
+    );
     setOpen(null);
     closeNo();
     const r = await fetch(`/api/${who}/suggestions/${s.id}`, {
@@ -178,6 +188,20 @@ export function Suggested({
       .catch(() => null);
     if (r) setTray((t) => (t ? { ...t, taste: r.taste } : t));
     setEditing(null);
+  };
+
+  const saveHeld = async () => {
+    if (holding === null) return;
+    const companies = holding.split(/[,\n]/).map((x) => x.trim()).filter(Boolean);
+    const r = await fetch(`/api/${who}/scout/hold`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ companies }),
+    })
+      .then((x) => x.json())
+      .catch(() => null);
+    if (r) setTray((t) => (t ? { ...t, held: r.held } : t));
+    setHolding(null);
   };
 
   const shown = tray.suggestions.slice(0, AT_ONCE);
@@ -261,6 +285,53 @@ export function Suggested({
             </>
           )}
         </div>
+      )}
+      {/*
+        The companies it will not suggest from, beside the summary.
+
+        A no about a company is the answer a title filter cannot hold, so it
+        is kept as a list. It is shown for the same reason the summary is: a
+        role that never appears is invisible, and the person has to be able
+        to see why and undo it. Empty and unanswered, it stays out of the way.
+      */}
+      {(tray.held.length > 0 || tray.answered > 0) && (
+        <div className="taste">
+          {holding === null ? (
+            <>
+              <span>{tray.held.length ? `Held back: ${tray.held.join(", ")}` : "No company is held back."}</span>
+              <button className="linkish" onClick={() => setHolding(tray.held.join(", "))}>
+                {tray.held.length ? "Change" : "Hold one back"}
+              </button>
+            </>
+          ) : (
+            <>
+              <textarea
+                value={holding}
+                rows={2}
+                onChange={(e) => setHolding(e.target.value)}
+                placeholder="Company names, separated by commas"
+                aria-label="Companies never to suggest"
+              />
+              <div className="answers">
+                <button className="ghost" onClick={() => void saveHeld()}>
+                  Save
+                </button>
+                <button className="ghost" onClick={() => setHolding(null)}>
+                  Cancel
+                </button>
+              </div>
+            </>
+          )}
+        </div>
+      )}
+      {/*
+        The one number that says whether this is working: of the roles it
+        showed and the person answered, how many they wanted.
+      */}
+      {tray.answered > 0 && (
+        <p className="sugg-rate" title="Of the suggestions you answered, how many you said yes to">
+          {tray.yes} yes of {tray.answered} answered
+        </p>
       )}
       {/*
         The overview, in front of the board.

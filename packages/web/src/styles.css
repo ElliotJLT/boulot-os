@@ -2031,6 +2031,7 @@ button.linkish:hover, button.link:hover, .tidy .link:hover { color: var(--accent
 .sugg-foot .looking { color: var(--accent-deep); display: inline-flex; align-items: center; gap: 6px; }
 .sugg-foot .looking i { inline-size: 6px; block-size: 6px; border-radius: 50%; background: var(--accent); animation: breathe 1.5s ease-in-out infinite; }
 .column-suggested .taste { margin: 10px 4px 0; font-size: 12px; color: var(--ink-3); line-height: 1.5; display: grid; gap: 6px; }
+.column-suggested .sugg-rate { margin: 8px 4px 0; font-size: 12px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
 .column-suggested .taste textarea {
   font: inherit; font-size: 12.5px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px;
   background: var(--panel); color: var(--ink); inline-size: 100%; box-sizing: border-box;
